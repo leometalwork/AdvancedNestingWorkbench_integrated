@@ -5,6 +5,8 @@ import FreeCADGui as Gui
 import os
 import sys
 import importlib
+import locator
+_wb_dir = os.path.dirname(locator.__file__)
 
 # ── FIX "name '_wb_dir' is not defined" ──────────────────────────────────────
 # FreeCAD esegue InitGui.py con exec() usando dizionari globals/locals
