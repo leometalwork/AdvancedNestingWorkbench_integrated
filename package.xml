@@ -5,8 +5,9 @@
   <version>1.0.0</version>
   <date>2026-12-19</date>
   <maintainer email="leometalwork@https://github.com">leometalwork</maintainer>
-  <license file="LICENSE">LGPL-2.1-or-later</license>
-  <url type="repository" branch="main">https://github.com/leometalwork/AdvancedNestingWorkbench_integrated</url>
+  <license file="LICENSE">MIT</license>
+  <url type="repository" branch="main">https://github.com</url>
+  <icon>resources/AdvancedNesting.svg</icon>
 
   <content>
     <workbench>
