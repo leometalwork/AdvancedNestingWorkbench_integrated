@@ -4,7 +4,7 @@
   <description>Workbench per FreeCAD che ottimizza il posizionamento di pezzi da taglio su fogli di materiale (legno, metallo, ecc.) con importazione/esportazione DXF.</description>
   <version>1.0.0</version>
   <date>2026-12-19</date>
-  <maintainer email="leometalwork@https://github.com">leometalwork</maintainer>
+  <maintainer email="leo.metalwork@gmail.com">leometalwork</maintainer>
   <license file="LICENSE">MIT</license>
   <url type="repository" branch="main">https://github.com/leometalwork/AdvancedNestingWorkbench_integrated</url>
   <icon>resources/AdvancedNesting.svg</icon>
