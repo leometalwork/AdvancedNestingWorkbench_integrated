@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<package format="1" xmlns="https://wiki.freecad.org/Package_Metadata">
+  <name>Advanced Nesting Workbench</name>
+  <description>2D nesting of DXF parts on sheets: Bottom-Left Fill and DeepNest-style (NFP + genetic algorithm), cavity filling, DXF/SVG/HTML export.</description>
+  <version>3.0.0</version>
+  <date>2026-12-12</date>
+  <maintainer email="CHANGE_ME@example.com">Eric Leonardo Riccio</maintainer>
+  <license file="LICENSE">MIT</license>
+  <icon>resources/AdvancedNesting.svg</icon>
+  <url type="repository" branch="main">https://github.com/CHANGE_ME/AdvancedNestingWorkbench</url>
+  <url type="bugtracker">https://github.com/CHANGE_ME/AdvancedNestingWorkbench/issues</url>
+  <content>
+    <workbench>
+      <classname>AdvancedNestingWorkbench</classname>
+      <icon>resources/AdvancedNesting.svg</icon>
+      <subdirectory>./</subdirectory>
+      <tag>nesting</tag>
+      <tag>dxf</tag>
+      <tag>laser</tag>
+    </workbench>
+  </content>
+</package>

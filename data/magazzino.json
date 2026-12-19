@@ -1,0 +1,61 @@
+{
+  "version": "1.0",
+  "last_updated": "2026-12-12T21:56:38",
+  "stock": [
+    {
+      "id": "078c8eee",
+      "tipo": "lamiera",
+      "materiale": "Lamiera Fe",
+      "larghezza": 2500.0,
+      "altezza": 1250.0,
+      "spessore": 0.5,
+      "quantita": 1,
+      "note": "",
+      "data_ins": "2026-04-12"
+    },
+    {
+      "id": "9f2a2216",
+      "tipo": "lamiera",
+      "materiale": "Lamiera Fe",
+      "larghezza": 2500.0,
+      "altezza": 1250.0,
+      "spessore": 0.5,
+      "quantita": 10,
+      "note": "",
+      "data_ins": "2026-09-07"
+    },
+    {
+      "id": "f59ae7a4",
+      "tipo": "lamiera",
+      "materiale": "Lamiera Fe",
+      "larghezza": 2000.0,
+      "altezza": 1000.0,
+      "spessore": 0.5,
+      "quantita": 1,
+      "note": "",
+      "data_ins": "2026-12-12"
+    },
+    {
+      "id": "8728f693",
+      "tipo": "lamiera",
+      "materiale": "Lamiera Fe",
+      "larghezza": 500.0,
+      "altezza": 250.0,
+      "spessore": 0.5,
+      "quantita": 1,
+      "note": "",
+      "data_ins": "2026-12-12"
+    },
+    {
+      "id": "9f4f3316",
+      "tipo": "lamiera",
+      "materiale": "Lamiera Fe",
+      "larghezza": 2500.0,
+      "altezza": 1250.0,
+      "spessore": 0.5,
+      "quantita": 6,
+      "note": "",
+      "data_ins": "2026-12-12"
+    }
+  ]
+}
