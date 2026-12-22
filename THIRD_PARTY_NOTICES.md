@@ -7,30 +7,76 @@ It builds on the work of the projects below. Thank you to their authors.
 
 `Core/DeepNestEngine.py` re-implements in Python the technique used by the open-source
 projects **SVGnest** and **DeepNest** (No-Fit-Polygon via Minkowski sum, genetic algorithm
-over insertion order and rotation, gravity-style placement):
+over insertion order and rotation, gravity-style placement). Their licenses are
+reproduced below as acknowledgement.
 
-- SVGnest — https://github.com/Jack000/SVGnest — MIT License
-  (the source header of `svgnest.js` states "Licensed under the MIT license").
-- DeepNest — https://github.com/Jack000/Deepnest (original) and community forks such as
-  https://github.com/deepnest-next/deepnest, whose main license is MIT.
+- SVGnest — https://github.com/Jack000/SVGnest
+- DeepNest (original) — https://github.com/Jack000/deepnest
+- deepnest-next (community fork) — https://github.com/deepnest-next/deepnest
 
-> TODO before publishing: open the `LICENSE` file of each repository above and copy its
-> copyright line EXACTLY into the blocks below. Do not publish with the placeholders.
+### SVGnest — MIT License
+
+Text of the `LICENSE.txt` file in https://github.com/Jack000/SVGnest :
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2015 Jack Qiao
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### deepnest-next — MIT License
+
+Text of the `LICENSE` file in https://github.com/deepnest-next/deepnest :
 
 ```
 MIT License
 
-Copyright (c) [COPY THE EXACT COPYRIGHT LINE FROM THE SVGnest LICENSE FILE]
+Copyright (c) 2023-2024 Deepnest Contributors
+Copyright (c) 2024 deepnest-next Contributors
 
-[...full MIT permission and warranty text, identical to the original LICENSE file...]
-```
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-```
-MIT License
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
-Copyright (c) [COPY THE EXACT COPYRIGHT LINE FROM THE DeepNest LICENSE FILE]
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
-[...full MIT permission and warranty text, identical to the original LICENSE file...]
+============================ END OF MIT LICENSE ==============================
+
+Please see within the folders or the file headers for individual licenses.
+
+Listed within:
+
+https://github.com/deepnest-next/deepnest/blob/main/LICENSES.md
 ```
 
 Academic reference cited by SVGnest for the orbital / NFP approach:
@@ -38,19 +84,17 @@ E. K. Burke et al., 2006 (irregular packing, bottom-left-fill heuristic).
 The Bottom-Left Fill heuristic used by the "Bottom to Left" method is a classic algorithm
 from the literature; this workbench contains its own implementation.
 
-## Libraries bundled in `libs/` (licenses kept in each `*.dist-info` folder)
+## Python packages (not bundled)
 
-| Library | Version | License | Copyright |
-|---|---|---|---|
-| ezdxf | 0.15.1 | MIT | (c) 2020 Manfred Moitzi |
-| pyclipper | 1.4.0 | MIT | (c) 2015 Gregor Ratajc, Lukas Treyer, Maxime Chalton |
-| pyparsing | 3.1.4 | MIT | see `libs/pyparsing-3.1.4.dist-info/LICENSE` |
+This workbench does **not** ship any third-party library. The following packages are
+declared as dependencies in `package.xml` and are installed by the FreeCAD Addon Manager
+(or by the user with pip), each under its own license:
 
-pyclipper wraps the **Clipper** polygon library by Angus Johnson; see the license files shipped
-inside `libs/pyclipper-1.4.0.dist-info/licenses/`.
+| Package | License |
+|---|---|
+| ezdxf | MIT |
+| numpy | BSD-3-Clause |
+| shapely | BSD-3-Clause |
+| pyclipper (optional) | MIT (wraps the Clipper library by Angus Johnson, Boost Software License) |
 
-## Libraries used but NOT bundled (provided by the FreeCAD environment)
-
-- numpy — BSD-3-Clause
-- shapely — BSD-3-Clause
-- FreeCAD — LGPL-2.1-or-later (https://www.freecad.org)
+FreeCAD itself is LGPL-2.1-or-later (https://www.freecad.org).

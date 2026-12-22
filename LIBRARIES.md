@@ -1,26 +1,23 @@
-# AdvancedNestingWorkbench — librerie
+# AdvancedNestingWorkbench — librerie / libraries
 
-Target FreeCAD: 1.1.1.44227+647 Snap, Python 3.12.3, x86_64.
+Target FreeCAD: 1.1.x, Python 3.12, tested on Snap (x86_64).
 
-## Regola di caricamento
+## Come vengono fornite le dipendenze / How dependencies are provided
 
-`AdvancedNestingWorkbench/libs` viene inserita all'inizio di `sys.path` prima del caricamento delle dipendenze.
-Il Workbench quindi usa le copie locali quando presenti. Solo per una libreria assente/non caricabile viene usato un percorso Python esterno già disponibile.
+Il workbench **non include librerie di terze parti**, **non esegue pip** all'avvio e **non
+modifica `sys.path`**. Le dipendenze sono dichiarate in `package.xml` (`<depend type="python">`):
+le installa l'Addon Manager di FreeCAD (solo pacchetti della sua allow-list) oppure l'utente a mano
+(vedi `README.md`). Il workbench usa quello che trova nell'ambiente Python di FreeCAD.
 
-## Librerie locali incluse
+The workbench ships **no third-party library**, never runs pip at startup and never touches
+`sys.path`. Dependencies are declared in `package.xml`; the Addon Manager installs them, or the
+user installs them manually (see `README.md`).
 
-- ezdxf 0.15.1
-- pyclipper 1.4.0 (CPython 3.12 x86_64 — compatibile con questo FreeCAD)
-- pyparsing 3.1.4
+| Pacchetto | Uso | Se manca |
+|---|---|---|
+| ezdxf | import/export DXF diretto, chiusura contorni | si usano importDXF di FreeCAD e il writer OCC |
+| numpy | rasterizzazione e controlli di griglia vettorizzati | nesting piu' lento (cicli Python) |
+| shapely | geometria dei contorni reali | alcune funzioni ripiegano sui bounding box |
+| pyclipper (opzionale) | NFP del metodo DeepNest | il metodo DeepNest ripiega su Bottom-Left Fill |
 
-## Librerie non incluse nel pacchetto attuale
-
-- numpy
-- shapely
-- matplotlib (opzionale; usata solo dalle funzioni di rendering ezdxf)
-
-NumPy e Shapely sono dipendenze effettive del motore di nesting. Se sono già installate nel Python 3.12 di FreeCAD, vengono usate come fallback esterno e il log mostra chiaramente `EXTERNAL`.
-
-## Nota ezdxf
-
-La cartella locale contiene anche estensioni native `ezdxf/acc/*cpython-36m*.so`, che non sono compatibili con Python 3.12. ezdxf 0.15.1 rileva il mancato caricamento dell'estensione e usa automaticamente l'implementazione Python; non devono essere usate come binari CPython 3.6.
+Al caricamento il workbench scrive nella Report view le versioni trovate e cosa manca.

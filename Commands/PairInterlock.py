@@ -34,8 +34,8 @@ aggiunto come opzione esplicita (allow_mirror=True) e gestito a parte
 in fase di piazzamento (part.Shape.mirror(...) invece di sola Rotation).
 
 Dipendenze: shapely (gia' in requirements.txt del workbench), pyclipper
-(gia' vendorizzato in libs/pyclipper per il motore DeepNest — vedi
-Core/DeepNestEngine.py e InitGui.py:_ensure_pyclipper()).
+(dipendenza dichiarata in package.xml, usata anche dal motore DeepNest — vedi
+Core/DeepNestEngine.py).
 """
 import math
 import time

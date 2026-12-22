@@ -178,13 +178,6 @@ def _import_dxf_direct(dxf_path):
     Ritorna (compound, n_edges) oppure (None, messaggio_errore).
     """
     try:
-        import sys as _s
-        _wb = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) \
-              if '__file__' in dir() else None
-        if _wb:
-            for _p in [_wb + '/libs', _wb]:
-                if _p not in _s.path:
-                    _s.path.insert(0, _p)
         import ezdxf
     except ImportError:
         return None, "ezdxf non disponibile"

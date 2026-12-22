@@ -38,7 +38,7 @@ Differenze rispetto al DeepNest originale (dichiarate esplicitamente):
 
 Se `pyclipper` non è installato, il motore lo segnala e l'algoritmo
 "DeepNest" nel menu Metodo NON è utilizzabile finché non viene
-installato (vedi `_ensure_pyclipper()` in InitGui.py).
+installato (dipendenza dichiarata in package.xml, vedi README.md).
 
 Crediti e licenza:
   Questo modulo e' una reimplementazione in Python ispirata ai progetti open-source
