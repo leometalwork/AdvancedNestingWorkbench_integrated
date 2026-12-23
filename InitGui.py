@@ -24,6 +24,16 @@ def _anw_find_wb_dir():
     """Cartella del workbench: indipendente da variabili di modulo."""
     import os
     import FreeCAD
+    # La cartella puo' chiamarsi in qualsiasi modo (es. AdvancedNestingWorkbench_integrated
+    # quando la installa l'Addon Manager o un git clone): locator.py sta nella cartella
+    # del workbench e FreeCAD l'ha gia' messa in sys.path.
+    try:
+        import locator
+        d = os.path.dirname(os.path.abspath(locator.__file__))
+        if os.path.isfile(os.path.join(d, "InitGui.py")):
+            return d
+    except Exception:
+        pass
     name = "AdvancedNestingWorkbench"
     cands = []
     try:

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.2 (2026-12-23)
+
+### Fixed
+- The workbench icon (and the workbench folder lookup) failed when the folder was not named exactly
+  `AdvancedNestingWorkbench`, which is the case for installs made by the Addon Manager or by a plain
+  `git clone` (`AdvancedNestingWorkbench_integrated`). The folder is now found from `locator.py`.
+
 ## 1.0.1 (2026-12-22) — Addon catalog compliance
 
 ### Changed
