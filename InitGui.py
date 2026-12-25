@@ -5,8 +5,8 @@ import FreeCADGui as Gui
 import os
 import sys
 import importlib
-import locator
-_wb_dir = os.path.dirname(locator.__file__)
+import AdvancedNesting
+_wb_dir = os.path.dirname(os.path.dirname(os.path.abspath(AdvancedNesting.__file__)))
 
 # ── FIX "name '_wb_dir' is not defined" ──────────────────────────────────────
 # FreeCAD esegue InitGui.py con exec() usando dizionari globals/locals
@@ -25,11 +25,11 @@ def _anw_find_wb_dir():
     import os
     import FreeCAD
     # La cartella puo' chiamarsi in qualsiasi modo (es. AdvancedNestingWorkbench_integrated
-    # quando la installa l'Addon Manager o un git clone): locator.py sta nella cartella
+    # quando la installa l'Addon Manager o un git clone): il pacchetto AdvancedNesting sta nella cartella
     # del workbench e FreeCAD l'ha gia' messa in sys.path.
     try:
-        import locator
-        d = os.path.dirname(os.path.abspath(locator.__file__))
+        import AdvancedNesting
+        d = os.path.dirname(os.path.dirname(os.path.abspath(AdvancedNesting.__file__)))
         if os.path.isfile(os.path.join(d, "InitGui.py")):
             return d
     except Exception:
@@ -53,16 +53,6 @@ def _anw_find_wb_dir():
 
 _anw_publish(_anw_find_wb_dir=_anw_find_wb_dir)
 
-# ── Invalida cache moduli ANW ad ogni avvio ──────────────────────────────────
-# Garantisce che FreeCAD rilegga i .py aggiornati invece dei .pyc obsoleti.
-import sys as _sys
-_anw_prefixes = ('Core.', 'Commands.', 'UI.', 'Core/', 'Commands/', 'UI/')
-_anw_to_remove = [_k for _k in list(_sys.modules.keys())
-                  if any(_k.startswith(_p) for _p in _anw_prefixes)
-                  or _k in ('Core', 'Commands', 'UI')]
-for _k in _anw_to_remove:
-    _sys.modules.pop(_k, None)
-del _anw_prefixes, _anw_to_remove
 
 
 # ── Dipendenze Python ────────────────────────────────────────────────────────
@@ -112,8 +102,6 @@ except Exception as _e:
 _wb_name = "AdvancedNestingWorkbench"
 _wb_dir = _anw_find_wb_dir()
 
-if os.path.isdir(_wb_dir) and _wb_dir not in sys.path:
-    sys.path.insert(0, _wb_dir)
 
 # ── Logo del workbench (SVG in resources/) ───────────────────────────────────
 _anw_icon = os.path.join(_wb_dir, "resources", "AdvancedNesting.svg")
@@ -131,11 +119,11 @@ class AdvancedNestingWorkbench(Gui.Workbench):
     def Initialize(self):
         # Carica moduli
         try:
-            import Commands.SheetCommands as _sc
-            import Commands.PartCommands as _pc
-            import Commands.NestingCommands as _nc
-            import Commands.ExportCommands as _ec
-            import UI.Panels as _panels
+            import AdvancedNesting.Commands.SheetCommands as _sc
+            import AdvancedNesting.Commands.PartCommands as _pc
+            import AdvancedNesting.Commands.NestingCommands as _nc
+            import AdvancedNesting.Commands.ExportCommands as _ec
+            import AdvancedNesting.UI.Panels as _panels
         except Exception as e:
             FreeCAD.Console.PrintWarning(f"Errore caricamento moduli: {e}\n")
 
@@ -177,7 +165,7 @@ class AdvancedNestingWorkbench(Gui.Workbench):
 
     def Activated(self):
         try:
-            from UI.Panels import NestingDock
+            from AdvancedNesting.UI.Panels import NestingDock
             NestingDock.show()
         except Exception:
             pass

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.3 - 2026-12-25
+
+- Removed all remaining `sys.path` modifications.
+- Moved `Core`, `Commands`, `UI` and `qt_compat` into the `AdvancedNesting` package.
+- Removed unused `locator.py`, `AdvancedNestingWorkbench.py` and committed cache files.
+
 ## 1.0.2 (2026-12-23)
 
 ### Fixed
