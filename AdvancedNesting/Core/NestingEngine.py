@@ -206,7 +206,7 @@ class NestingEngine:
                 pass  # fallback già impostato sopra dai default di classe
 
         FreeCAD.Console.PrintMessage(
-            f"\n  [NestingEngine v15.5] Foglio: {self.sw:.0f} x {self.sh:.0f} mm"
+            f"\n  [NestingEngine] Foglio: {self.sw:.0f} x {self.sh:.0f} mm"
             f"  | bordo: {self.border_margin} mm"
             f"  | gap pezzi: {self.gap_between} mm"
             f"  | griglia: {self.grid_n_cols} col, gap ({self.grid_gap_x:.0f},{self.grid_gap_y:.0f}) mm\n"
@@ -225,8 +225,7 @@ class NestingEngine:
             FreeCAD.Console.PrintWarning(
                 "  [DIAG] numpy NON disponibile — la rasterizzazione userà il "
                 "fallback Python puro (molto più lento su contorni complessi). "
-                "Installa con: pip3 install numpy --user "
-                "(o il comando pip del tuo ambiente FreeCAD/snap).\n")
+                "Installa numpy dall’Addon Manager.\n")
 
         # Cache bbox a livello di classe: persiste tra istanze successive
         # (es. più run di nest nella stessa sessione FreeCAD)
@@ -382,13 +381,9 @@ class NestingEngine:
         if self.per_piece_gaps:
             try:
                 # Cerca per base_name (es. "flangia" → corrisponde a "flangia_2")
-                base = part.Label.rsplit('_', 1)
-                base_name = base[0] if len(base) == 2 and base[1].isdigit() else part.Label
-                if base_name in self.per_piece_gaps:
-                    return self.per_piece_gaps[base_name]
-                # Cerca anche per Label esatto
-                if part.Label in self.per_piece_gaps:
-                    return self.per_piece_gaps[part.Label]
+                key = getattr(part, 'PartID', '')
+                if key in self.per_piece_gaps:
+                    return self.per_piece_gaps[key]
             except Exception:
                 pass
         return self.gap_between
@@ -3363,20 +3358,12 @@ class NestingEngine:
 
         Salva anche nel statistics il mapping per la UI.
         """
-        import re
-
-        def _base(label):
-            # Rimuove suffisso _instN o _N finale
-            label = re.sub(r'_inst\d+$', '', label)
-            parts = label.rsplit('_', 1)
-            if len(parts) == 2 and parts[1].isdigit():
-                return parts[0]
-            return label
+        from AdvancedNesting.Core.PartIdentity import part_key as _base
 
         # Raggruppa all_placed per base_name
         placed_per_base = {}
         for p in all_placed:
-            b = _base(p.Label)
+            b = _base(p)
             placed_per_base[b] = placed_per_base.get(b, 0) + 1
 
         # Identifica i pezzi originali (no _inst nel nome)
@@ -3388,10 +3375,10 @@ class NestingEngine:
         for obj in doc.Objects:
             if not hasattr(obj, 'PartType'):
                 continue
-            if '_inst' in obj.Name:
-                continue  # skip istanze temporanee
+            if getattr(obj, 'NestCopy', False) or getattr(obj, 'NestExcluded', False):
+                continue
 
-            base = _base(obj.Label)
+            base = _base(obj)
             qty_originale = max(1, int(getattr(obj, 'Quantity', 1) or 1))
             piazzati = placed_per_base.get(base, 0)
 
@@ -3403,9 +3390,11 @@ class NestingEngine:
             except Exception:
                 pass
 
+            if base in residui:
+                continue  # una riga per pezzo, non per copia
             residui[base] = qty_residua
             FreeCAD.Console.PrintMessage(
-                f"  [Qty] {base}: originale={qty_originale}, "
+                f"  [Qty] {obj.Label}: originale={qty_originale}, "
                 f"piazzati={piazzati}, residuo={qty_residua}\n"
             )
 
@@ -3413,9 +3402,9 @@ class NestingEngine:
         self.statistics['qty_residua'] = residui
         self.statistics['parts_placed_real'] = sum(placed_per_base.values())
         self.statistics['parts_failed_real'] = sum(
-            max(0, max(1, int(getattr(o, 'Quantity', 1) or 1)) - placed_per_base.get(_base(o.Label), 0))
+            max(0, max(1, int(getattr(o, 'Quantity', 1) or 1)) - placed_per_base.get(_base(o), 0))
             for o in doc.Objects
-            if hasattr(o, 'PartType') and '_inst' not in o.Name
+            if hasattr(o, 'PartType') and not getattr(o, 'NestCopy', False)
         )
 
     # ── statistiche ──────────────────────────────────────────────────────────
@@ -3640,7 +3629,7 @@ class NestingEngine:
         if not PYCLIPPER_AVAILABLE:
             FreeCAD.Console.PrintWarning(
                 "  [DeepNest] libreria 'pyclipper' non trovata — uso Bottom-Left "
-                "Fill come ripiego.\n  Installa con: pip3 install pyclipper --user\n"
+                "Fill come ripiego.\n  Installa pyclipper dall’Addon Manager. \n"
             )
             return self._pack_blf()
 
@@ -3712,20 +3701,13 @@ class NestingEngine:
         # group_id viene passato al motore DeepNest al posto dell'indice
         # fisico grezzo — la cache NFP del packer (già basata sulla forma)
         # fa il resto.
-        def _shape_signature(shape):
-            bb = shape.BoundBox
-            try:
-                area = round(shape.Area, 3)
-            except Exception:
-                area = 0.0
-            return (round(bb.XLength, 3), round(bb.YLength, 3),
-                    round(bb.ZLength, 3), area)
+        from AdvancedNesting.Core.PartIdentity import part_key
 
         group_of_sig = {}      # firma -> group_id
         group_parts = {}       # group_id -> lista di parti fisiche (istanze)
         part_group_id = []     # per ogni part in parts[], il group_id assegnato
         for part in parts:
-            sig = _shape_signature(part.Shape)
+            sig = part_key(part)
             gid = group_of_sig.get(sig)
             if gid is None:
                 gid = len(group_of_sig)

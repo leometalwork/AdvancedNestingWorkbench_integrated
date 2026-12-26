@@ -242,9 +242,9 @@ def _objects_for_sheet(doc, sheet, include_sheet_border=True, include_copies=Tru
             continue
         if not (hasattr(o, 'Shape') and o.Shape):
             continue
-        if not include_copies and ('_q' in o.Name or '_inst' in o.Name or '_copy_' in o.Name):
+        if not include_copies and getattr(o, 'NestCopy', False):
             continue
-        if o.Name.startswith('CircumCircle_'):
+        if getattr(o, 'NestExcluded', False) or o.Name.startswith('CircumCircle_'):
             continue
         if '_tmp_' in o.Name:
             continue
@@ -612,20 +612,11 @@ def _export_via_sketch(doc, sheet, fpath, opts):
         try:
             for p in pezzi:
                 try:
+                    # Shape include già il Placement: basta una traslazione rigida
                     shape_norm = p.Shape.copy()
-                    # Passo 1: applica il Placement per ottenere coordinate mondo
-                    try:
-                        shape_norm = shape_norm.transformGeometry(p.Placement.toMatrix())
-                    except Exception:
-                        _log_exc(f"[Sketch norm Placement {p.Name}] ")
-                    # Passo 2: sottrai l'offset del foglio per coordinate locali
-                    if abs(x_off_sketch) > 1e-6 or abs(y_off_sketch) > 1e-6:
-                        mat = FreeCAD.Matrix()
-                        mat.move(FreeCAD.Vector(-x_off_sketch, -y_off_sketch, 0))
-                        shape_norm = shape_norm.transformGeometry(mat)
+                    shape_norm.translate(FreeCAD.Vector(-x_off_sketch, -y_off_sketch, 0))
                     tmp_feat = doc.addObject("Part::Feature", f"_tmp_norm_{p.Name}_")
                     tmp_feat.Shape = shape_norm
-                    tmp_feat.Placement = FreeCAD.Placement()
                     tmp_norm_objs.append(tmp_feat)
                 except Exception:
                     _log_exc(f"[Sketch norm {p.Name}] ")
@@ -664,10 +655,7 @@ def _export_via_sketch(doc, sheet, fpath, opts):
                 # Il bordo ha coordinate assolute (es. X=2520..4960 per Foglio_02).
                 # Normalizziamo sottraendo sia x_off che y_off → bordo sempre a (0,0).
                 border_shape = sheet.Shape.copy()
-                if abs(x_off_sketch) > 1e-6 or abs(y_off_sketch) > 1e-6:
-                    mat_b = FreeCAD.Matrix()
-                    mat_b.move(FreeCAD.Vector(-x_off_sketch, -y_off_sketch, 0))
-                    border_shape = border_shape.transformGeometry(mat_b)
+                border_shape.translate(FreeCAD.Vector(-x_off_sketch, -y_off_sketch, 0))
                 border.Shape = border_shape
                 doc.recompute()
                 export_objs.insert(0, border)
@@ -1239,8 +1227,8 @@ tr:hover td{{background:#f5f7ff}}
 # REGISTRAZIONE COMANDI
 # ----------------------------
 try:
-    Gui.addCommand('Export_DXF',    ExportDXFCommand())
-    Gui.addCommand('Export_SVG',    ExportSVGCommand())
-    Gui.addCommand('Export_Report', ExportReportCommand())
+    Gui.addCommand('AdvancedNesting_Export_DXF',    ExportDXFCommand())
+    Gui.addCommand('AdvancedNesting_Export_SVG',    ExportSVGCommand())
+    Gui.addCommand('AdvancedNesting_Export_Report', ExportReportCommand())
 except Exception:
     _log_exc("[register commands] ")

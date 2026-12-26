@@ -5,6 +5,12 @@ Panels.py - Pannello di controllo principale per AdvancedNestingWorkbench
 Redesign: Tema Chiaro Moderno, Tab "Lista Pezzi" con Anteprima Reale.
 """
 
+from AdvancedNesting.Core import Undo
+from AdvancedNesting.Core.Undo import undoable
+from AdvancedNesting.Core.PartIdentity import (
+    part_key, share_identity, set_excluded, add_cut, active_parts, keys_for_labels,
+    part_state, in_filter,
+    reset_layout, report_overlaps)
 import FreeCAD
 import FreeCADGui as Gui
 import json
@@ -254,18 +260,20 @@ def _get_preview_pixmap(obj, size=64):
 #  HELPER: base_name e siblings
 # ─────────────────────────────────────────────────────────────────────────────
 def _base_name(label):
+    """Solo per il nome mostrato e per quello delle nuove copie."""
     parts = label.rsplit("_", 1)
     if len(parts) == 2 and parts[1].isdigit():
         return parts[0]
     return label
 
-def _siblings(doc, base):
+def _siblings(doc, key):
     return [o for o in doc.Objects
-            if hasattr(o, 'PartType') and _base_name(o.Label) == base]
+            if hasattr(o, 'PartType') and part_key(o) == key]
 
 # ─────────────────────────────────────────────────────────────────────────────
 #  LOGICA CENTRALE: adegua copie reali nel documento
 # ─────────────────────────────────────────────────────────────────────────────
+@undoable("Quantità pezzo")
 def _apply_quantity(doc, master, new_qty):
     try:
         if doc.getObject(master.Name) is None:
@@ -273,19 +281,23 @@ def _apply_quantity(doc, master, new_qty):
     except Exception:
         return
     base  = _base_name(master.Label)
-    group = _siblings(doc, base)
-    have  = len(group)
+    key   = part_key(master)
+    group = _siblings(doc, key)
+    have  = sum(1 for o in group if not getattr(o, 'NestExcluded', False))
     if have == 0:
         return          # nessun esemplare nel documento: non ricreare
     if new_qty == have: return
     if new_qty == 0:
-        # FIX Bug 5: rimuovi tutte le copie, conserva il master
+        # Conserva un esemplare, escluso dal nesting
         for obj in group:
             if obj.Name != master.Name:
-                try: doc.removeObject(obj.Name)
-                except Exception: pass
+                doc.removeObject(obj.Name)
+        set_excluded(master, True)
         doc.recompute()
         return
+    if getattr(master, 'NestExcluded', False):
+        set_excluded(master, False)
+        have += 1
     if new_qty > have:
         src = str(getattr(master, 'SourceFile', '') or '')
         has_dxf = bool(src and os.path.isfile(src) and src.lower().endswith('.dxf'))
@@ -316,7 +328,7 @@ def _apply_quantity(doc, master, new_qty):
                 has_dxf = False  # force shape copy path below
 
         for _ in range(new_qty - have):
-            existing = {o.Label for o in _siblings(doc, base)}
+            existing = {o.Label for o in doc.Objects}
             idx = 2
             while f"{base}_{idx}" in existing: idx += 1
             new_label = f"{base}_{idx}"
@@ -330,6 +342,7 @@ def _apply_quantity(doc, master, new_qty):
                 new_obj = doc.addObject("Part::Feature", new_label)
                 new_obj.Shape = shape
                 new_obj.Label = new_label
+                share_identity(master, new_obj)
                 for prop in ["PartType", "Rotatable", "CostPerUnit", "SourceFile"]:
                     try:
                         if not hasattr(new_obj, prop):
@@ -346,11 +359,12 @@ def _apply_quantity(doc, master, new_qty):
             except Exception as e: FreeCAD.Console.PrintError(f"Error {new_label}: {e}\n")
     else:
         to_remove = have - new_qty
-        by_label = sorted(group, key=lambda o: o.Label, reverse=True)
+        by_label = sorted((o for o in group if not getattr(o, 'NestExcluded', False)),
+                          key=lambda o: o.Label, reverse=True)
         removed = 0
         for obj in by_label:
             if removed >= to_remove: break
-            if obj.Label == base: continue
+            if obj.Name == master.Name: continue
             try:
                 doc.removeObject(obj.Name)
                 removed += 1
@@ -922,7 +936,7 @@ class NestingPanel(QWidget):
     def safe_refresh(self):
         try:
             # Skip auto-refresh if a quantity change is already in progress
-            if self._qty_busy: return
+            if self._qty_busy or not self.isVisible() or not self.run.isEnabled(): return
             if FreeCAD.ActiveDocument: self.refresh()
         except Exception: pass
 
@@ -946,7 +960,7 @@ class NestingPanel(QWidget):
             all_parts = [o for o in doc.Objects if hasattr(o, 'PartType')]
             seen = {}; masters = []
             for p in all_parts:
-                b = _base_name(p.Label)
+                b = part_key(p)
                 if b not in seen: seen[b] = p; masters.append(p)
 
             filtro   = getattr(self, '_parts_filter', 'tutti')
@@ -954,35 +968,27 @@ class NestingPanel(QWidget):
             # lista_attesa: Labels dei pezzi su fogli senza materiale
             lista_attesa = set(getattr(self, '_lista_attesa', []))
 
-            def _stato(master):
-                """
-                Ritorna lo stato del pezzo-tipo:
-                  'da_tagliare' = non piazzato dal motore (unplaced_labels)
-                  'attesa'      = piazzato su foglio senza materiale (lista_attesa)
-                  'tagliato'    = piazzato su foglio coperto dallo stock
-                  'neutro'      = pre-nest, nessuna informazione
-                """
-                # Controlla se almeno una copia e' in unplaced
-                base = _base_name(master.Label)
-                # FIX Bug 2: match esatto sul base_name normalizzato,
-                # non sottostringa bidirezionale (causava falsi positivi).
-                if base in unplaced or any(_base_name(l) == base for l in unplaced):
-                    return 'da_tagliare'
-                # Controlla se almeno una copia e' in lista attesa
-                for obj in doc.Objects:
-                    if hasattr(obj, 'PartType') and _base_name(obj.Label) == base:
-                        if obj.Label in lista_attesa:
-                            return 'attesa'
-                # Se c'e' informazione post-nest e non e' nei precedenti = tagliato
-                if unplaced or lista_attesa:
-                    return 'tagliato'
-                return 'neutro'
+            # Stato per tipo di pezzo. Le chiavi sono identificatori interni
+            # (PartID): servono solo per confrontare, mai per essere mostrate.
+            attivi, tagliati = {}, {}
+            for p in all_parts:
+                k = part_key(p)
+                tagliati[k] = tagliati.get(k, 0) + getattr(p, 'CutCount', 0)
+                if not getattr(p, 'NestExcluded', False):
+                    attivi[k] = attivi.get(k, 0) + 1
+            attesa_keys = {part_key(p) for p in all_parts if p.Label in lista_attesa}
+            piazzati_keys = {part_key(p) for p in all_parts
+                             if getattr(p, 'NestSheetName', '')
+                             and not getattr(p, 'NestExcluded', False)}
 
-            # Applica filtro
-            if filtro == "tagliati":
-                masters = [m for m in masters if _stato(m) == 'tagliato']
-            elif filtro == "da_tagliare":
-                masters = [m for m in masters if _stato(m) in ('da_tagliare', 'attesa')]
+            def _stato(master):
+                return part_state(part_key(master), attivi, tagliati,
+                                  unplaced, attesa_keys, piazzati_keys)
+
+            # Applica filtro: "Da tagliare" = ha ancora copie da tagliare,
+            # "Tagliati" = ne e' gia' stato confermato il taglio.
+            masters = [m for m in masters
+                       if in_filter(filtro, part_key(m), attivi, tagliati)]
 
             # Contatore header
             tutti_masters = list(seen.values())
@@ -1014,14 +1020,20 @@ class NestingPanel(QWidget):
 
             for i, master in enumerate(masters):
                 self._row_masters[i] = master
-                base  = _base_name(master.Label)
-                count = len(_siblings(doc, base))
+                base  = part_key(master)
+                count = sum(1 for o in _siblings(doc, base)
+                            if not getattr(o, 'NestExcluded', False))
                 st    = _stato(master)
 
                 # Col 0: indicatore stato
-                icona   = {"tagliato": "✅", "attesa": "⏳", "da_tagliare": "❌"}.get(st, "")
-                tooltip = {"tagliato": "Tagliato", "attesa": "In attesa (foglio mancante)",
+                icona   = {"piazzato": "✅", "tagliato": "✂", "attesa": "⏳",
+                           "da_tagliare": "❌"}.get(st, "")
+                tooltip = {"piazzato": "Piazzato: pronto da tagliare", "tagliato": "Tagliato",
+                           "attesa": "In attesa (foglio mancante)",
                            "da_tagliare": "Non piazzato dal motore"}.get(st, "")
+                if tagliati.get(base):
+                    icona = f"{icona} ✂{tagliati[base]}".strip()
+                    tooltip = f"{tooltip} · già tagliati: {tagliati[base]}".strip(" ·")
                 stato_lbl = QLabel(icona)
                 stato_lbl.setAlignment(Qt.AlignCenter)
                 stato_lbl.setToolTip(tooltip)
@@ -1043,13 +1055,14 @@ class NestingPanel(QWidget):
                 self.table.setCellWidget(i, 1, icon_label)
 
                 # Colore riga
-                bg = {"tagliato": QColor("#e8f5e9"),   # verde
+                bg = {"piazzato": QColor("#e8f5e9"),   # verde
+                      "tagliato": QColor("#e3f2fd"),   # azzurro
                       "attesa":   QColor("#fff8e1"),   # giallo
                       "da_tagliare": QColor("#fde8e8") # rosso chiaro
                       }.get(st, QColor("#ffffff"))
 
                 # Col 2: Nome
-                it_name = QTableWidgetItem(base)
+                it_name = QTableWidgetItem(_base_name(master.Label))
                 it_name.setFlags(it_name.flags() & ~Qt.ItemIsEditable)
                 it_name.setTextAlignment(Qt.AlignVCenter | Qt.AlignLeft)
                 it_name.setBackground(bg)
@@ -1130,7 +1143,7 @@ class NestingPanel(QWidget):
         if m is None:
             self.refresh()
             return
-        self._on_gap_changed(m, _base_name(m.Label), val)
+        self._on_gap_changed(m, part_key(m), val)
 
     def _on_qty_changed(self, master, new_qty):
         # Re-entrancy guard: prevents recursive calls triggered by
@@ -1152,6 +1165,7 @@ class NestingPanel(QWidget):
             self._qty_busy = False
             self._timer.start(3000)
 
+    @undoable("Gap pezzo")
     def _on_gap_changed(self, master, base_name, val):
         """Salva il CustomGap su tutti gli oggetti del tipo base_name."""
         try:
@@ -1161,7 +1175,7 @@ class NestingPanel(QWidget):
             for obj in doc.Objects:
                 if not hasattr(obj, 'PartType'):
                     continue
-                if _base_name(obj.Label) != base_name:
+                if part_key(obj) != base_name:
                     continue
                 try:
                     if not hasattr(obj, 'CustomGap'):
@@ -1176,7 +1190,7 @@ class NestingPanel(QWidget):
             FreeCAD.Console.PrintWarning(f"  [GapSingolo] {e}\n")
 
     def _create_sheet(self):
-        try: Gui.runCommand('Sheet_Create', 0)
+        try: Gui.runCommand('AdvancedNesting_Sheet_Create', 0)
         except: pass
 
     def _import_dxf(self):
@@ -1187,10 +1201,15 @@ class NestingPanel(QWidget):
             self.refresh()
         except Exception as e: FreeCAD.Console.PrintError(f"Import error: {e}\n")
 
+    @undoable("Svuota parti")
     def _clear_parts(self):
         try:
             doc = FreeCAD.ActiveDocument
             if not doc: return
+            from AdvancedNesting.qt_compat import QMessageBox
+            if QMessageBox.question(self, "Svuota parti", "Eliminare tutti i pezzi dal documento?",
+                                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return
             for p in [o for o in doc.Objects if hasattr(o, 'PartType')]:
                 doc.removeObject(p.Name)
             _PREVIEW_CACHE.clear()
@@ -1581,11 +1600,15 @@ class NestingPanel(QWidget):
                 if tipo == "lamiera":
                     unplaced = getattr(self, '_unplaced_labels', set())
                     if unplaced:
+                        _doc = FreeCAD.ActiveDocument
+                        _nomi = sorted({_base_name(o.Label) for o in _doc.Objects
+                                        if hasattr(o, 'PartType') and part_key(o) in unplaced}) \
+                            if _doc else []
                         ret = QMessageBox.question(
                             self, "Pezzi da tagliare",
                             f"Hai aggiunto {qty} foglio/i al magazzino.\n"
                             f"Ci sono ancora {len(unplaced)} pezzi da tagliare:\n"
-                            f"{chr(10).join(list(unplaced)[:5])}{'...' if len(unplaced) > 5 else ''}\n\n"
+                            f"{chr(10).join(_nomi[:5])}{'...' if len(_nomi) > 5 else ''}\n\n"
                             f"Vuoi avviare un nuovo nesting con i pezzi rimasti?",
                             QMessageBox.Yes | QMessageBox.No
                         )
@@ -1735,6 +1758,7 @@ class NestingPanel(QWidget):
             FreeCAD.Console.PrintWarning(f"[Magazzino] Analisi errore: {e}\n")
         return None
 
+    @undoable("Conferma taglio")
     def _mag_conferma_taglio(self):
         """Scala il magazzino dopo conferma, foglio per foglio."""
         from AdvancedNesting.Commands.MagazzinoManager import scala_dopo_taglio, trova_per_id
@@ -1778,7 +1802,7 @@ class NestingPanel(QWidget):
                         if not ns:
                             continue
                         if ns in coperti:
-                            base = _base_name(obj.Label)
+                            base = part_key(obj)
                             tagliati_per_base[base] = tagliati_per_base.get(base, 0) + 1
 
                     # Snapshot quantità prima del nesting (salvato in _exec_nest)
@@ -1787,12 +1811,7 @@ class NestingPanel(QWidget):
                     # Applica la sottrazione: nuova_qty = qty_pre_nest - tagliati
                     for base, qty_tagliati in tagliati_per_base.items():
                         # Cerca il master: prima con label esatto, poi per base_name
-                        master_list = [o for o in doc.Objects
-                                       if hasattr(o, 'PartType') and o.Label == base]
-                        if not master_list:
-                            master_list = [o for o in doc.Objects
-                                           if hasattr(o, 'PartType')
-                                           and _base_name(o.Label) == base]
+                        master_list = _siblings(doc, base)
                         if not master_list:
                             continue
                         master = master_list[0]
@@ -1801,10 +1820,12 @@ class NestingPanel(QWidget):
                         qty_originale = pre_qty.get(base, len(_siblings(doc, base)))
                         nuova_qty     = max(0, qty_originale - qty_tagliati)
                         FreeCAD.Console.PrintMessage(
-                            f"[Taglio] {base}: {qty_originale} → {nuova_qty} "
+                            f"[Taglio] {master.Label}: {qty_originale} → {nuova_qty} "
                             f"(tagliati {qty_tagliati} su {len(coperti)} fogli reali)\n"
                         )
+                        # Prima via le copie generate dal nesting, poi la nuova quantità
                         _apply_quantity(doc, master, nuova_qty)
+                        add_cut(master, qty_tagliati)
 
                 self.refresh()
             except Exception as e_qty:
@@ -2190,35 +2211,17 @@ class NestingPanel(QWidget):
             from FreeCAD import Placement, Vector, Rotation
             doc = FreeCAD.ActiveDocument
             if doc:
-                # 1. Rimuovi copie (tutti i tag possibili)
-                da_rimuovere = [o for o in doc.Objects
-                                if hasattr(o, 'PartType') and
-                                ('_q' in o.Name or '_inst' in o.Name or '_copy_' in o.Name)]
-                for o in da_rimuovere:
-                    try:
-                        doc.removeObject(o.Name)
-                    except Exception:
-                        pass
-                # 2. Resetta Placement delle parti originali in griglia
-                parts = [o for o in doc.Objects if hasattr(o, 'PartType')]
-                for i, part in enumerate(parts):
-                    col = i % 5
-                    row = i // 5
-                    part.Placement = Placement(
-                        Vector(col * 120, row * 120, 0),
-                        Rotation(0, 0, 0)
-                    )
-                doc.recompute()
-                FreeCAD.Console.PrintMessage(
-                    f"  [AutoReset] {len(da_rimuovere)} copie rimosse, "
-                    f"{len(parts)} parti resettate in griglia\n"
-                )
+                Undo.begin("Nesting")
+                n = reset_layout(doc)
+                FreeCAD.Console.PrintMessage(f"  [AutoReset] {n} parti disposte in griglia\n")
         except Exception as e:
             FreeCAD.Console.PrintWarning(f"  [AutoReset] {e}\n")
         self.bar.setValue(20)
         QTimer.singleShot(100, self._exec_nest)
 
     def _exec_nest(self):
+        dlg = mirror = None
+        ok = True
         _prep_t0 = time.monotonic() if 'time' in globals() else None
         try:
             idx = self.algo.currentIndex()
@@ -2226,7 +2229,7 @@ class NestingPanel(QWidget):
             border = self.spin_border.value()
             gap = self.spin_gap.value()
             sheets = [o for o in doc.Objects if hasattr(o, 'SheetType')]
-            parts = [o for o in doc.Objects if hasattr(o, 'PartType')]
+            parts = active_parts(doc)
 
             # ── AUTO-CREAZIONE FOGLIO STANDARD (1250x2500) ───────────────
             # Se non esiste NESSUN foglio (né creato a mano né da un nest
@@ -2263,7 +2266,7 @@ class NestingPanel(QWidget):
             pre_nest_qty = {}
             seen_bases = set()
             for p in parts:
-                b = _base_name(p.Label)
+                b = part_key(p)
                 if b not in seen_bases:
                     seen_bases.add(b)
                     pre_nest_qty[b] = len(_siblings(doc, b))
@@ -2293,7 +2296,7 @@ class NestingPanel(QWidget):
                         continue
                     cg = getattr(obj, 'CustomGap', -1.0)
                     if cg >= 0:
-                        base = _base_name(obj.Label)
+                        base = part_key(obj)
                         per_piece_gaps[base] = cg
                 if per_piece_gaps:
                     FreeCAD.Console.PrintMessage(
@@ -2346,6 +2349,7 @@ class NestingPanel(QWidget):
 
             self.bar.setValue(100)
             doc.recompute()
+            report_overlaps(doc)
             if dlg:
                 dlg.mark_finished(True, "✔ Nesting completato")
                 try:
@@ -2378,14 +2382,14 @@ class NestingPanel(QWidget):
 
                 # Non piazzati affatto dal motore
                 unplaced_motore = stats.get("unplaced_labels", [])
-                da_tagliare = [_base_name(l) for l in unplaced_motore]
+                da_tagliare = keys_for_labels(doc, unplaced_motore)
 
                 # FIX Bug 3: tieni _lista_attesa e _unplaced_labels separati.
                 # Unirli causava tutti i pezzi in attesa a comparire come
                 # non-piazzati (icona rosso invece di giallo).
                 self._lista_attesa   = lista_attesa
                 self._da_tagliare    = da_tagliare
-                self._unplaced_labels = set(_base_name(l) for l in da_tagliare)
+                self._unplaced_labels = set(da_tagliare)
                 # NON chiamare segna_pezzi_non_tagliati con l'unione:
                 # refresh() legge _lista_attesa e _unplaced_labels separatamente.
 
@@ -2396,11 +2400,12 @@ class NestingPanel(QWidget):
                     )
                 if da_tagliare:
                     FreeCAD.Console.PrintWarning(
-                        f"[Nesting] {len(da_tagliare)} pezzi non piazzati: {da_tagliare}\n"
+                        f"[Nesting] {len(da_tagliare)} pezzi non piazzati: {unplaced_motore}\n"
                     )
             except Exception as me:
                 FreeCAD.Console.PrintWarning(f"[Magazzino] {me}\n")
         except NestingCancelled:
+            ok = False
             FreeCAD.Console.PrintWarning("[Nesting] Interrotto dall'utente\n")
             self.bar.setValue(0)
             self.bar.setFormat("Interrotto")
@@ -2408,10 +2413,12 @@ class NestingPanel(QWidget):
                 dlg.mark_finished(False, "⏹ Interrotto dall'utente")
         except Exception as e:
             FreeCAD.Console.PrintError(f"[Nesting] {e}\n")
+            ok = False
             if dlg:
                 dlg.mark_finished(False, f"✖ Errore durante il nesting: {e}")
             QMessageBox.warning(self, "Errore", str(e))
         finally:
+            Undo.end(ok)
             if mirror:
                 try:
                     mirror.uninstall()
@@ -2454,4 +2461,4 @@ class ShowPanelCommand:
     def Activated(self): NestingDock.show()
     def IsActive(self): return True
 
-Gui.addCommand('Nesting_ShowPanel', ShowPanelCommand())
+Gui.addCommand('AdvancedNesting_Nesting_ShowPanel', ShowPanelCommand())

@@ -11,6 +11,7 @@ FIX v16:
 
 import os
 import json
+import shutil
 import uuid
 from datetime import datetime
 
@@ -22,37 +23,66 @@ SPESSORI_STANDARD = [0.5, 0.8, 1.0, 1.2, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0,
 DIMENSIONI_STANDARD = [(2000,1000),(2500,1000),(2500,1250),(3000,1500),(4000,2000)]
 SOGLIA_SFRIDIO_MIN_MM = 100
 
-_DATA_DIR  = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data")
-_JSON_PATH = os.path.join(_DATA_DIR, "magazzino.json")
+def _data_dir():
+    import FreeCAD
+    return os.path.join(FreeCAD.getUserAppDataDir(), "AdvancedNesting")
+
+# Vecchia posizione, dentro la cartella dell'addon (fino alla 1.0.3)
+_OLD_JSON_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__)))), "data", "magazzino.json")
 
 
 # ── I/O JSON ──────────────────────────────────────────────────────────────────
 
+class MagazzinoError(Exception):
+    pass
+
+def _json_path():
+    return os.path.join(_data_dir(), "magazzino.json")
+
+def _segnala(msg):
+    import FreeCAD
+    FreeCAD.Console.PrintError(f"[Magazzino] {msg}\n")
+    try:
+        from AdvancedNesting.qt_compat import QtWidgets
+        QtWidgets.QMessageBox.critical(None, "Magazzino", msg)
+    except Exception:
+        pass
+    return MagazzinoError(msg)
+
 def _ensure_file():
-    os.makedirs(_DATA_DIR, exist_ok=True)
-    if not os.path.exists(_JSON_PATH):
+    path = _json_path()
+    if os.path.exists(path):
+        return path
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if os.path.exists(_OLD_JSON_PATH):
+        shutil.copyfile(_OLD_JSON_PATH, path)   # migrazione, una volta sola
+    else:
         _save({"version": "1.0", "last_updated": "", "stock": []})
+    return path
 
 def _load():
-    _ensure_file()
+    path = _ensure_file()
     try:
-        with open(_JSON_PATH, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
-        if "stock" not in data:
-            data["stock"] = []
+        data.setdefault("stock", [])
         return data
     except Exception as e:
-        print(f"[Magazzino] Errore lettura: {e}")
-        return {"version": "1.0", "last_updated": "", "stock": []}
+        # Mai proseguire con un elenco vuoto: il salvataggio lo cancellerebbe.
+        raise _segnala(f"Impossibile leggere {path}: {e}\nIl file non è stato modificato.")
 
 def _save(data):
-    os.makedirs(_DATA_DIR, exist_ok=True)
+    path = _json_path()
     data["last_updated"] = datetime.now().isoformat(timespec="seconds")
+    tmp = path + ".tmp"
     try:
-        with open(_JSON_PATH, "w", encoding="utf-8") as f:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
+        os.replace(tmp, path)
     except Exception as e:
-        print(f"[Magazzino] Errore scrittura: {e}")
+        raise _segnala(f"Impossibile salvare {path}: {e}")
 
 
 # ── CRUD ──────────────────────────────────────────────────────────────────────

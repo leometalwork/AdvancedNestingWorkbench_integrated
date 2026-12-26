@@ -141,79 +141,6 @@ def spline_to_line(entity_pairs):
 
 
 # ---------------------------------------------------------------------------
-# Riconosci se una SPLINE è un cerchio (NURBS circolare)
-# ---------------------------------------------------------------------------
-
-def is_circular_spline(entity_pairs, tolerance=1.0):
-    """
-    Restituisce (True, cx, cy, r) se la SPLINE approssima un cerchio,
-    altrimenti (False, None, None, None).
-    
-    Stima il centro e il raggio dai punti di controllo.
-    """
-    xs, ys = [], []
-    for code, val in entity_pairs:
-        if code == 10:
-            try:
-                xs.append(float(val))
-            except ValueError:
-                pass
-        elif code == 20:
-            try:
-                ys.append(float(val))
-            except ValueError:
-                pass
-
-    if len(xs) < 6:
-        return False, None, None, None
-
-    # Stima centro come media dei punti
-    cx = sum(xs) / len(xs)
-    cy = sum(ys) / len(ys)
-
-    # Calcola distanze dal centro stimato
-    dists = [math.sqrt((x - cx) ** 2 + (y - cy) ** 2) for x, y in zip(xs, ys)]
-    r_mean = sum(dists) / len(dists)
-    r_std  = math.sqrt(sum((d - r_mean) ** 2 for d in dists) / len(dists))
-
-    # Se la deviazione standard è piccola rispetto al raggio, è un cerchio
-    if r_mean > 0 and (r_std / r_mean) < 0.05:  # < 5% variazione
-        return True, cx, cy, r_mean
-
-    return False, None, None, None
-
-
-def spline_to_circle(entity_pairs, cx, cy, r):
-    """
-    Converte una SPLINE circolare in una entità CIRCLE DXF.
-    """
-    layer = "0"
-    color = 256
-
-    for code, val in entity_pairs:
-        if code == 8:
-            layer = val
-        elif code == 62:
-            try:
-                color = int(val)
-            except ValueError:
-                pass
-
-    circle_pairs = [
-        (0,   "CIRCLE"),
-        (8,   layer),
-        (62,  str(color)),
-        (100, "AcDbEntity"),
-        (100, "AcDbCircle"),
-        (10,  f"{cx:.9f}"),
-        (20,  f"{cy:.9f}"),
-        (30,  "0.000000000"),
-        (40,  f"{r:.9f}"),
-    ]
-    return circle_pairs
-
-
-# ---------------------------------------------------------------------------
 # Parser blocchi entità dalla sezione ENTITIES
 # ---------------------------------------------------------------------------
 
@@ -317,15 +244,8 @@ def postprocess_dxf(input_path, output_path, verbose=True):
                     stats["spline_kept"] += 1
                     info(f"SPLINE degenere: dati insufficienti, mantenuta")
             else:
-                is_circle, cx, cy, r = is_circular_spline(block)
-                if is_circle:
-                    converted = spline_to_circle(block, cx, cy, r)
-                    new_entity_blocks.append(converted)
-                    stats["spline_to_circle"] += 1
-                    info(f"SPLINE circolare → CIRCLE (cx={cx:.1f}, cy={cy:.1f}, r={r:.1f})")
-                else:
-                    new_entity_blocks.append(block)
-                    stats["spline_kept"] += 1
+                new_entity_blocks.append(block)
+                stats["spline_kept"] += 1
         else:
             new_entity_blocks.append(block)
             stats["other_entities"] += 1

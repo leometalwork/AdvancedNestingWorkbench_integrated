@@ -14,7 +14,7 @@ class NestingStatistics:
     def calculate(self):
         """Calcola tutte le statistiche"""
 
-        total_sheet_area = sum(s.Length * s.Width for s in self.sheets)
+        total_sheet_area = sum(s.SheetWidth * s.SheetHeight for s in self.sheets)
         total_parts_area = 0
 
         for part in self.parts:

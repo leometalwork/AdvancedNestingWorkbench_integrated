@@ -1,5 +1,7 @@
 # Advanced Nesting Workbench for FreeCAD
 
+> **Note:** the user interface is currently available in Italian only.
+
 Nesting of 2D parts (DXF import) on sheets: **Bottom-Left Fill** and **DeepNest-style**
 (NFP + genetic algorithm) methods, cavity filling, export to DXF/SVG/HTML report.
 
@@ -52,3 +54,11 @@ il workbench non installa pacchetti da solo e non modifica `sys.path`.
 ![Advanced Nesting Workbench - Vista 1](Screenshot_20261216_084014.png)
 
 ![Advanced Nesting Workbench - Vista 2](Screenshot_20260409_232614.png)
+
+## Disclaimer
+
+This software generates cutting layouts. Always check every layout before cutting; the authors are not responsible for material waste or production errors.
+
+## Tests
+
+With FreeCAD closed, run `freecad tests/run_tests.py` from the repository folder.

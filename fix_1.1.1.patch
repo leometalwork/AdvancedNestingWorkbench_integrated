@@ -1,0 +1,256 @@
+diff -ruN '--exclude=__pycache__' up/AdvancedNestingWorkbench_integrated/AdvancedNesting/Core/PartIdentity.py fix2/AdvancedNesting/Core/PartIdentity.py
+--- a/AdvancedNesting/Core/PartIdentity.py	2026-12-26 06:03:13.755999157 +0000
++++ b/AdvancedNesting/Core/PartIdentity.py	2026-12-26 06:12:05.973380495 +0000
+@@ -105,3 +105,32 @@
+         except Exception:
+             pass
+     return found
++
++
++# ── Stato dei pezzi nella lista (funzioni pure, provabili senza FreeCAD) ─────
++def part_state(key, attivi, tagliati, unplaced, attesa, piazzati):
++    """Stato di un tipo di pezzo nella lista pezzi.
++
++    attivi    {chiave: copie ancora da tagliare}   (copie non escluse)
++    tagliati  {chiave: pezzi gia' tagliati}         (registro CutCount)
++    unplaced  chiavi non piazzate dal motore
++    attesa    chiavi piazzate su un foglio che non e' in magazzino
++    piazzati  chiavi con almeno una copia piazzata su un foglio
++    """
++    if attivi.get(key, 0) == 0:
++        return "tagliato" if tagliati.get(key) else "escluso"
++    if key in unplaced:
++        return "da_tagliare"
++    if key in attesa:
++        return "attesa"
++    return "piazzato" if key in piazzati else "neutro"
++
++
++def in_filter(filtro, key, attivi, tagliati):
++    """True se il tipo di pezzo va mostrato con il filtro scelto."""
++    if filtro == "tagliati":
++        return bool(tagliati.get(key))
++    if filtro == "da_tagliare":
++        return attivi.get(key, 0) > 0
++    return True
++
+diff -ruN '--exclude=__pycache__' up/AdvancedNestingWorkbench_integrated/AdvancedNesting/UI/Panels.py fix2/AdvancedNesting/UI/Panels.py
+--- a/AdvancedNesting/UI/Panels.py	2026-12-26 06:03:13.763999234 +0000
++++ b/AdvancedNesting/UI/Panels.py	2026-12-26 06:12:05.974512743 +0000
+@@ -9,6 +9,7 @@
+ from AdvancedNesting.Core.Undo import undoable
+ from AdvancedNesting.Core.PartIdentity import (
+     part_key, share_identity, set_excluded, add_cut, active_parts, keys_for_labels,
++    part_state, in_filter,
+     reset_layout, report_overlaps)
+ import FreeCAD
+ import FreeCADGui as Gui
+@@ -967,50 +968,27 @@
+             # lista_attesa: Labels dei pezzi su fogli senza materiale
+             lista_attesa = set(getattr(self, '_lista_attesa', []))
+ 
+-            def _stato(master):
+-                """
+-                Ritorna lo stato del pezzo-tipo:
+-                  'da_tagliare' = non piazzato dal motore (unplaced_labels)
+-                  'attesa'      = piazzato su foglio senza materiale (lista_attesa)
+-                  'tagliato'    = piazzato su foglio coperto dallo stock
+-                  'neutro'      = pre-nest, nessuna informazione
+-                """
+-                # Controlla se almeno una copia e' in unplaced
+-                base = part_key(master)
+-                # FIX Bug 2: match esatto sul base_name normalizzato,
+-                # non sottostringa bidirezionale (causava falsi positivi).
+-                if base in unplaced:
+-                    return 'da_tagliare'
+-                # Controlla se almeno una copia e' in lista attesa
+-                for obj in doc.Objects:
+-                    if hasattr(obj, 'PartType') and part_key(obj) == base:
+-                        if obj.Label in lista_attesa:
+-                            return 'attesa'
+-                # Se c'e' informazione post-nest e non e' nei precedenti = tagliato
+-                if unplaced or lista_attesa:
+-                    return 'tagliato'
+-                return 'neutro'
+-
+-            tagliati = {}
++            # Stato per tipo di pezzo. Le chiavi sono identificatori interni
++            # (PartID): servono solo per confrontare, mai per essere mostrate.
++            attivi, tagliati = {}, {}
+             for p in all_parts:
+                 k = part_key(p)
+                 tagliati[k] = tagliati.get(k, 0) + getattr(p, 'CutCount', 0)
+-            stato_nesting = _stato
++                if not getattr(p, 'NestExcluded', False):
++                    attivi[k] = attivi.get(k, 0) + 1
++            attesa_keys = {part_key(p) for p in all_parts if p.Label in lista_attesa}
++            piazzati_keys = {part_key(p) for p in all_parts
++                             if getattr(p, 'NestSheetName', '')
++                             and not getattr(p, 'NestExcluded', False)}
+ 
+             def _stato(master):
+-                k = part_key(master)
+-                if tagliati.get(k) and all(getattr(o, 'NestExcluded', False)
+-                                           for o in _siblings(doc, k)):
+-                    return 'tagliato'
+-                return stato_nesting(master)
+-
+-            # Applica filtro
+-            if filtro == "tagliati":
+-                masters = [m for m in masters
+-                           if tagliati.get(part_key(m)) or _stato(m) == 'tagliato']
+-            elif filtro == "da_tagliare":
+-                masters = [m for m in masters if _stato(m) in ('da_tagliare', 'attesa')
+-                           or (tagliati.get(part_key(m)) and _stato(m) != 'tagliato')]
++                return part_state(part_key(master), attivi, tagliati,
++                                  unplaced, attesa_keys, piazzati_keys)
++
++            # Applica filtro: "Da tagliare" = ha ancora copie da tagliare,
++            # "Tagliati" = ne e' gia' stato confermato il taglio.
++            masters = [m for m in masters
++                       if in_filter(filtro, part_key(m), attivi, tagliati)]
+ 
+             # Contatore header
+             tutti_masters = list(seen.values())
+@@ -1048,8 +1026,10 @@
+                 st    = _stato(master)
+ 
+                 # Col 0: indicatore stato
+-                icona   = {"tagliato": "✅", "attesa": "⏳", "da_tagliare": "❌"}.get(st, "")
+-                tooltip = {"tagliato": "Tagliato", "attesa": "In attesa (foglio mancante)",
++                icona   = {"piazzato": "✅", "tagliato": "✂", "attesa": "⏳",
++                           "da_tagliare": "❌"}.get(st, "")
++                tooltip = {"piazzato": "Piazzato: pronto da tagliare", "tagliato": "Tagliato",
++                           "attesa": "In attesa (foglio mancante)",
+                            "da_tagliare": "Non piazzato dal motore"}.get(st, "")
+                 if tagliati.get(base):
+                     icona = f"{icona} ✂{tagliati[base]}".strip()
+@@ -1075,13 +1055,14 @@
+                 self.table.setCellWidget(i, 1, icon_label)
+ 
+                 # Colore riga
+-                bg = {"tagliato": QColor("#e8f5e9"),   # verde
++                bg = {"piazzato": QColor("#e8f5e9"),   # verde
++                      "tagliato": QColor("#e3f2fd"),   # azzurro
+                       "attesa":   QColor("#fff8e1"),   # giallo
+                       "da_tagliare": QColor("#fde8e8") # rosso chiaro
+                       }.get(st, QColor("#ffffff"))
+ 
+                 # Col 2: Nome
+-                it_name = QTableWidgetItem(base)
++                it_name = QTableWidgetItem(_base_name(master.Label))
+                 it_name.setFlags(it_name.flags() & ~Qt.ItemIsEditable)
+                 it_name.setTextAlignment(Qt.AlignVCenter | Qt.AlignLeft)
+                 it_name.setBackground(bg)
+@@ -1619,11 +1600,15 @@
+                 if tipo == "lamiera":
+                     unplaced = getattr(self, '_unplaced_labels', set())
+                     if unplaced:
++                        _doc = FreeCAD.ActiveDocument
++                        _nomi = sorted({_base_name(o.Label) for o in _doc.Objects
++                                        if hasattr(o, 'PartType') and part_key(o) in unplaced}) \
++                            if _doc else []
+                         ret = QMessageBox.question(
+                             self, "Pezzi da tagliare",
+                             f"Hai aggiunto {qty} foglio/i al magazzino.\n"
+                             f"Ci sono ancora {len(unplaced)} pezzi da tagliare:\n"
+-                            f"{chr(10).join(list(unplaced)[:5])}{'...' if len(unplaced) > 5 else ''}\n\n"
++                            f"{chr(10).join(_nomi[:5])}{'...' if len(_nomi) > 5 else ''}\n\n"
+                             f"Vuoi avviare un nuovo nesting con i pezzi rimasti?",
+                             QMessageBox.Yes | QMessageBox.No
+                         )
+diff -ruN '--exclude=__pycache__' up/AdvancedNestingWorkbench_integrated/CHANGELOG.md fix2/CHANGELOG.md
+--- a/CHANGELOG.md	2026-12-26 05:10:14.283085430 +0000
++++ b/CHANGELOG.md	2026-12-26 06:12:25.237873242 +0000
+@@ -1,5 +1,14 @@
+ # Changelog
+ 
++## 1.1.1 - 2026-12-27
++
++- Parts list: the name column showed the internal part identifier (a hash) instead of the file name.
++- Parts list: the "Da tagliare" filter was always empty after a successful nesting. It now lists every part
++  that still has copies to cut; "Tagliati" lists the parts whose cut was confirmed. Placed parts show a green
++  check, fully cut parts a scissors icon.
++- The "pezzi da tagliare" message after adding a sheet lists part names, not identifiers.
++- Added `tests/test_parts_list.py` (plain Python, no FreeCAD needed).
++
+ ## 1.1.0 - 2026-12-26
+ 
+ - Stock list moved to the FreeCAD user data folder, shipped empty, saved atomically.
+diff -ruN '--exclude=__pycache__' up/AdvancedNestingWorkbench_integrated/package.xml fix2/package.xml
+--- a/package.xml	2026-12-26 05:10:14.284085439 +0000
++++ b/package.xml	2026-12-26 06:12:25.237781620 +0000
+@@ -2,8 +2,8 @@
+ <package format="1" xmlns="https://wiki.freecad.org/Package_Metadata">
+   <name>Advanced Nesting Workbench</name>
+   <description>2D nesting of DXF parts on sheets: Bottom-Left Fill and DeepNest-style (No-Fit-Polygon + genetic algorithm) methods, cavity filling, DXF/SVG/HTML export. Interface in Italian only.</description>
+-  <version>1.1.0</version>
+-  <date>2026-12-26</date>
++  <version>1.1.1</version>
++  <date>2026-12-27</date>
+   <maintainer email="leo.metalwork@gmail.com">leometalwork</maintainer>
+   <license file="LICENSE">MIT</license>
+   <url type="repository" branch="main">https://github.com/leometalwork/AdvancedNestingWorkbench_integrated</url>
+diff -ruN '--exclude=__pycache__' up/AdvancedNestingWorkbench_integrated/tests/test_parts_list.py fix2/tests/test_parts_list.py
+--- a/tests/test_parts_list.py	1970-01-01 00:00:00.000000000 +0000
++++ b/tests/test_parts_list.py	2026-12-26 06:12:17.868172423 +0000
+@@ -0,0 +1,59 @@
++# SPDX-License-Identifier: MIT
++"""Prova la logica della lista pezzi senza FreeCAD:  python3 tests/test_parts_list.py"""
++import importlib.util
++import os
++import unittest
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++SPEC = importlib.util.spec_from_file_location(
++    "part_identity", os.path.join(HERE, "..", "AdvancedNesting", "Core", "PartIdentity.py"))
++PI = importlib.util.module_from_spec(SPEC)
++SPEC.loader.exec_module(PI)
++
++
++class PartsListTests(unittest.TestCase):
++    def setUp(self):
++        # a: 3 copie da tagliare, tutte piazzate | b: non piazzata | c: in attesa
++        # d: mai passato dal nesting | e: tutto tagliato | f: parzialmente tagliato
++        # g: quantita' portata a 0 senza tagli
++        self.attivi = {"a": 3, "b": 1, "c": 2, "d": 1, "e": 0, "f": 2, "g": 0}
++        self.tagliati = {"e": 4, "f": 1}
++        self.unplaced = {"b"}
++        self.attesa = {"c"}
++        self.piazzati = {"a", "f"}
++
++    def stato(self, k):
++        return PI.part_state(k, self.attivi, self.tagliati, self.unplaced,
++                             self.attesa, self.piazzati)
++
++    def test_stati(self):
++        atteso = {"a": "piazzato", "b": "da_tagliare", "c": "attesa", "d": "neutro",
++                  "e": "tagliato", "f": "piazzato", "g": "escluso"}
++        for k, v in atteso.items():
++            self.assertEqual(self.stato(k), v, k)
++
++    def test_da_tagliare_non_e_mai_vuota_se_ci_sono_pezzi_da_tagliare(self):
++        # Caso del problema: tutti piazzati, nessun non-piazzato, nessuna attesa.
++        attivi = {"a": 2, "b": 1}
++        lista = [k for k in attivi if PI.in_filter("da_tagliare", k, attivi, {})]
++        self.assertEqual(lista, ["a", "b"])
++
++    def test_filtri(self):
++        k = list(self.attivi)
++        da = [x for x in k if PI.in_filter("da_tagliare", x, self.attivi, self.tagliati)]
++        ta = [x for x in k if PI.in_filter("tagliati", x, self.attivi, self.tagliati)]
++        tu = [x for x in k if PI.in_filter("tutti", x, self.attivi, self.tagliati)]
++        self.assertEqual(da, ["a", "b", "c", "d", "f"])
++        self.assertEqual(ta, ["e", "f"])
++        self.assertEqual(tu, k)
++
++    def test_dopo_conferma_taglio_il_pezzo_passa_ai_tagliati(self):
++        attivi, tagliati = {"a": 3}, {}
++        self.assertTrue(PI.in_filter("da_tagliare", "a", attivi, tagliati))
++        attivi, tagliati = {"a": 0}, {"a": 3}        # confermato il taglio di tutte
++        self.assertFalse(PI.in_filter("da_tagliare", "a", attivi, tagliati))
++        self.assertTrue(PI.in_filter("tagliati", "a", attivi, tagliati))
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)

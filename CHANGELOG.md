@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.1.1 - 2026-12-27
+
+- Parts list: the name column showed the internal part identifier (a hash) instead of the file name.
+- Parts list: the "Da tagliare" filter was always empty after a successful nesting. It now lists every part
+  that still has copies to cut; "Tagliati" lists the parts whose cut was confirmed. Placed parts show a green
+  check, fully cut parts a scissors icon.
+- The "pezzi da tagliare" message after adding a sheet lists part names, not identifiers.
+- Added `tests/test_parts_list.py` (plain Python, no FreeCAD needed).
+
+## 1.1.0 - 2026-12-26
+
+- Stock list moved to the FreeCAD user data folder, shipped empty, saved atomically.
+- Fixed DXF export of rotated parts; removed the circle detection of the post-processor.
+- Parts are identified by a property, not by their name; mirrored parts are no longer grouped.
+- Overlap check after nesting.
+- DXF import: bulges, old polylines, blocks and units; skipped entities are reported.
+- Undo for user actions; "Svuota Parti" asks for confirmation.
+- Removed the importDXF fallback; Qt is imported through FreeCAD’s PySide shim.
+- Added tests (`tests/run_tests.py`); removed stale documents.
+- Fixed Statistics, the Run button, quantity 0; command names are prefixed; unused modules removed.
+
 ## 1.0.3 - 2026-12-25
 
 - Removed all remaining `sys.path` modifications.
