@@ -743,6 +743,11 @@ class NestingPanel(QWidget):
         self.bar = QProgressBar()
         self.bar.setValue(0)
         nest_lay.addWidget(self.bar)
+        self.btn_scarico = QPushButton("✅ Conferma Taglio")
+        self.btn_scarico.setToolTip("Scala il magazzino dei fogli usati nell'ultimo nesting")
+        self.btn_scarico.clicked.connect(self._mag_conferma_taglio)
+        self.btn_scarico.setEnabled(False)
+        nest_lay.addWidget(self.btn_scarico)
         nest_lay.addStretch()
 
         self.tabs.addTab(self.tab_nest, "Impostazioni-Nest")
@@ -1447,17 +1452,11 @@ class NestingPanel(QWidget):
         # ── Pulsanti azione post-nesting ─────────────────────────────────
         act_bar = QHBoxLayout()
         act_bar.setSpacing(4)
-        self.btn_scarico = QPushButton("✅ Conferma Taglio")
-        self.btn_scarico.setToolTip("Scala il magazzino dei fogli usati nell'ultimo nesting")
-        self.btn_scarico.clicked.connect(self._mag_conferma_taglio)
-        self.btn_scarico.setEnabled(False)
-
         self.btn_sfr_auto = QPushButton("✂️ Aggiungi Sfridio")
         self.btn_sfr_auto.setToolTip("Aggiunge al magazzino lo sfridio stimato dall'ultimo nesting")
         self.btn_sfr_auto.clicked.connect(self._mag_aggiungi_sfridio_auto)
         self.btn_sfr_auto.setEnabled(False)
 
-        act_bar.addWidget(self.btn_scarico)
         act_bar.addWidget(self.btn_sfr_auto)
         lay.addLayout(act_bar)
 
