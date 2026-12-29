@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.2 - 2026-12-29
+
+- "Conferma Taglio" moved from the Magazzino tab to Impostazioni-Nest, below the progress bar.
+
 ## 1.2.1 - 2026-12-29
 
 - Documentation: tested FreeCAD version updated; outdated 1.0.1 PDF manuals removed.
