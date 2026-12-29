@@ -19,7 +19,11 @@ import os
 import sys
 import math
 import traceback
+import shutil
+import tempfile
 from datetime import datetime
+
+from AdvancedNesting.Core import Undo
 
 
 from AdvancedNesting.qt_compat import (
@@ -244,7 +248,11 @@ def _objects_for_sheet(doc, sheet, include_sheet_border=True, include_copies=Tru
             continue
         if not include_copies and getattr(o, 'NestCopy', False):
             continue
-        if getattr(o, 'NestExcluded', False) or o.Name.startswith('CircumCircle_'):
+        # i pezzi tagliati si possono riesportare solo dal loro foglio
+        if (getattr(o, 'NestExcluded', False)
+                and not (getattr(sheet, 'SheetCut', False) and getattr(o, 'CutDone', False))):
+            continue
+        if o.Name.startswith('CircumCircle_'):
             continue
         if '_tmp_' in o.Name:
             continue
@@ -352,6 +360,7 @@ def _export_dxf_ezdxf(objs, filepath, sheet_obj=None, export_cavities=True, x_of
                 pass
         msp = doc_dxf.modelspace()
         n_ent = 0
+        falliti = []
 
         def _write_world_edge(edge, layer, color):
             nonlocal n_ent
@@ -379,6 +388,7 @@ def _export_dxf_ezdxf(objs, filepath, sheet_obj=None, export_cavities=True, x_of
                     msp.add_lwpolyline(pts, dxfattribs={'layer': layer, 'color': color})
                 n_ent += 1
             except Exception:
+                falliti.append(1)
                 _log_exc("[ezdxf write edge] ")
 
         for o in objs:
@@ -403,8 +413,11 @@ def _export_dxf_ezdxf(objs, filepath, sheet_obj=None, export_cavities=True, x_of
 
                 # Nota: rilevamento cavità (Cavità V2) rimosso — algoritmo dismesso.
             except Exception:
+                falliti.append(1)
                 _log_exc("[ezdxf shape loop] ")
 
+        if falliti:
+            return False, f"{len(falliti)} contorni non scritti"
         try:
             doc_dxf.saveas(filepath)
         except Exception:
@@ -508,6 +521,8 @@ def _export_dxf_occ(objs, filepath, sheet_obj=None, x_off=0.0, y_off=0.0):
                 " 51", fmt(a2),
             ]
 
+        falliti = []
+
         def write_shape(shape, layer):
             for edge in shape.Edges:
                 try:
@@ -539,6 +554,7 @@ def _export_dxf_occ(objs, filepath, sheet_obj=None, x_off=0.0, y_off=0.0):
                         for i in range(len(pts) - 1):
                             add_line(pts[i][0], pts[i][1], pts[i+1][0], pts[i+1][1], layer)
                 except Exception:
+                    falliti.append(1)
                     _log_exc("[OCC write edge] ")
 
         n_written = 0
@@ -561,8 +577,11 @@ def _export_dxf_occ(objs, filepath, sheet_obj=None, x_off=0.0, y_off=0.0):
                 write_shape(shape_world, layer)
                 n_written += 1
             except Exception:
+                falliti.append(1)
                 _log_exc("[OCC shape loop] ")
         lines += ["  0", "ENDSEC", "  0", "EOF"]
+        if falliti:
+            return False, f"{len(falliti)} contorni non scritti"
         if n_written == 0:
             return False, "Nessuna shape valida da esportare"
         try:
@@ -755,26 +774,114 @@ def _export_con_microjoint(doc, sheet, fpath, opts, cfg):
         for t in temp:
             doc.removeObject(t.Name)
 
+def _pubblica(staging, targets, registra):
+    """Sposta i DXF a destinazione e registra il taglio; se qualcosa fallisce ripristina."""
+    done = []
+    try:
+        for label, target in targets:
+            name = os.path.basename(target)
+            backup = None
+            if os.path.exists(target):
+                backup = os.path.join(staging, name + ".bak")
+                os.replace(target, backup)
+            done.append((target, backup))
+            os.replace(os.path.join(staging, name), target)
+        registra([label for label, _ in targets])
+    except Exception:
+        for target, backup in reversed(done):
+            if os.path.exists(target):
+                os.remove(target)
+            if backup:
+                os.replace(backup, target)
+        raise
+
+def _nome_libero(folder, prefix, label, estensioni=(".dxf", ".svg")):
+    """Primo nome (senza estensione) che non sovrascrive file esistenti."""
+    base = name = f"{prefix}_{label}"
+    n = 2
+    while any(os.path.exists(os.path.join(folder, name + e)) for e in estensioni):
+        name = f"{base}_{n}"
+        n += 1
+    return name
+
+
+def _export_svg(doc, sheet, fpath, opts, joint=None):
+    """SVG in millimetri, origine sul foglio. Un contorno illeggibile = errore."""
+    from AdvancedNesting.Core.MicroJoint import applica
+    try:
+        objs, x0, y0 = _objects_for_sheet(
+            doc, sheet, include_sheet_border=opts.get('include_border', True),
+            include_copies=opts.get('include_copies', True))
+        w, h = float(sheet.SheetWidth), float(sheet.SheetHeight)
+        out, senza, pezzi = [], [], 0
+
+        def xy(p):
+            return f"{p.x - x0:.4f},{h - (p.y - y0):.4f}"     # in SVG la Y va in giu'
+
+        for o in objs:
+            border = o.Name == sheet.Name
+            shape = o.Shape
+            if not border:
+                pezzi += 1
+                if joint and joint['enabled']:
+                    cut = applica(shape, joint, _tipo_pezzo(o.Label))
+                    if cut is None:
+                        senza.append(o.Label)
+                    else:
+                        shape = cut
+            color = "#00a000" if border else "#000000"
+            for e in shape.Edges:
+                kind = type(e.Curve).__name__
+                if kind == 'Circle' and e.isClosed():
+                    cx, cy = xy(e.Curve.Center).split(",")
+                    out.append(f'<circle cx="{cx}" cy="{cy}" r="{e.Curve.Radius:.4f}" stroke="{color}"/>')
+                    continue
+                pts = ([v.Point for v in (e.Vertexes[0], e.Vertexes[-1])] if kind == 'Line'
+                       else e.discretize(Deflection=0.01))
+                out.append(f'<path d="M {" L ".join(xy(p) for p in pts)}" stroke="{color}"/>')
+        if not pezzi:
+            return False, "Nessun pezzo trovato sul foglio", senza
+        with open(fpath, "w", encoding="utf-8") as f:
+            f.write(f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}mm" height="{h}mm" '
+                    f'viewBox="0 0 {w} {h}" fill="none" stroke-width="0.2">\n'
+                    + "\n".join(out) + "\n</svg>\n")
+        return True, pezzi, senza
+    except Exception as exc:
+        _log_exc("[SVG export] ")
+        return False, str(exc), []
+
+def _difetti(doc, sheet):
+    """Sovrapposizioni o pezzi fuori dal foglio."""
+    from AdvancedNesting.Core.TrueShapeNest import problemi
+    cut = getattr(sheet, 'SheetCut', False)
+    parts = [o for o in doc.Objects
+             if hasattr(o, 'PartType') and getattr(o, 'NestSheetName', '') == sheet.Label
+             and (cut or not getattr(o, 'NestExcluded', False))]
+    return problemi(doc, sheet, parts)
+
 # ----------------------------
 # DIALOG EXPORT DXF (UI conservata)
 # ----------------------------
 class ExportDXFDialog(QDialog):
-    def __init__(self, sheets, parent=None):
+    def __init__(self, sheets, parent=None, taglio=None):
         super().__init__(parent)
+        self.taglio = taglio
         self.sheets = sheets
         self.result_list = []
         self.setStyleSheet(STYLE)
-        self.setWindowTitle("Esporta DXF — Advanced Nesting")
+        self.setWindowTitle("Salva copia DXF — senza scarico magazzino")
         self.setMinimumWidth(500)
         self._build_ui()
         self._populate_sheets()
+        if taglio:
+            self._setup_taglio()
 
     def _build_ui(self):
         root = QVBoxLayout(self)
         root.setSpacing(10)
         root.setContentsMargins(14, 14, 14, 14)
 
-        lbl = QLabel("Esporta fogli di nesting in DXF")
+        self.lbl_title = lbl = QLabel("Salva una copia dei fogli (magazzino e pezzi non cambiano)")
         lbl.setStyleSheet("font-size:14px;font-weight:bold;color:#89b4fa;")
         root.addWidget(lbl)
         sep = QFrame(); sep.setObjectName("sep"); root.addWidget(sep)
@@ -863,10 +970,17 @@ class ExportDXFDialog(QDialog):
 
         row = QHBoxLayout()
         btn_c = QPushButton("Annulla"); btn_c.clicked.connect(self.reject)
-        self.btn_ok = QPushButton("  Esporta DXF  ")
+        self.btn_ok = QPushButton("  Salva copia DXF  ")
         self.btn_ok.setObjectName("btnOk")
         self.btn_ok.clicked.connect(self._do_export)
         row.addStretch(); row.addWidget(btn_c); row.addWidget(self.btn_ok)
+        self.btn_svg = None
+        if self.taglio:
+            self.btn_svg = QPushButton("  Esporta SVG  ")
+            self.btn_svg.setObjectName("btnOk")
+            self.btn_svg.clicked.connect(lambda: self._do_export("svg"))
+            row.addWidget(self.btn_svg)
+            self.btn_ok.setText("  Esporta DXF  ")
         root.addLayout(row)
 
     def _populate_sheets(self):
@@ -879,6 +993,59 @@ class ExportDXFDialog(QDialog):
             except AttributeError:
                 item.setData(Qt.UserRole, s)
             self.list_sheets.addItem(item)
+
+    def _setup_taglio(self):
+        """Conferma taglio: fogli spuntabili, limitati dalle scorte."""
+        self.setWindowTitle("Conferma taglio — scegli i fogli")
+        self.chk_all.setChecked(False)
+        self.chk_all.hide()
+        self.chk_copies.setChecked(True)
+        self.chk_copies.setEnabled(False)
+        self.list_sheets.setEnabled(True)
+        self.list_sheets.setSelectionMode(QListWidget.NoSelection)
+        for i in range(self.list_sheets.count()):
+            item = self.list_sheets.item(i)
+            sheet = item.data(Qt.UserRole)
+            info = self.taglio['info'][sheet.Label]
+            item.setData(Qt.UserRole + 1, f"{item.text().strip()}  —  {info}")
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Unchecked)
+        self.lbl_stock = QLabel()
+        self.lbl_stock.setWordWrap(True)
+        self.list_sheets.parentWidget().layout().addWidget(self.lbl_stock)
+        self.lbl_title.setText("Conferma taglio: scegli i fogli e il formato")
+        self.list_sheets.itemChanged.connect(self._check_stock)
+        self.edit_folder.textChanged.connect(self._suggest_names)
+        self.edit_prefix.textChanged.connect(self._suggest_names)
+        self._suggest_names()
+        self._check_stock()
+
+    def _file_name(self, label):
+        folder = self.edit_folder.text().strip()
+        prefix = self.edit_prefix.text().strip() or "nesting"
+        return _nome_libero(folder, prefix, label)
+
+    def _suggest_names(self, *_):
+        prefix = self.edit_prefix.text().strip() or "nesting"
+        for i in range(self.list_sheets.count()):
+            item = self.list_sheets.item(i)
+            label = item.data(Qt.UserRole).Label
+            name = self._file_name(label)
+            note = "" if name == f"{prefix}_{label}" else "  (nome nuovo: esiste già)"
+            item.setText(f"{item.data(Qt.UserRole + 1)}\n      file: {name}{note}")
+
+    def checked_sheets(self):
+        items = [self.list_sheets.item(i) for i in range(self.list_sheets.count())]
+        return [i.data(Qt.UserRole) for i in items if i.checkState() == Qt.Checked]
+
+    def _check_stock(self, *_):
+        names = [s.Label for s in self.checked_sheets()]
+        missing = self.taglio['mancanti'](names)
+        for button in (self.btn_ok, self.btn_svg):
+            button.setEnabled(bool(names))
+        self.lbl_stock.setText(
+            "Non in magazzino: " + ", ".join(missing) + ". Ti chiederò se tagliarli."
+            if missing else f"Fogli selezionati: {len(names)}")
 
     def _toggle_all(self, state):
         try:
@@ -902,7 +1069,8 @@ class ExportDXFDialog(QDialog):
             from AdvancedNesting.Core.Prefs import set_last_dir
             set_last_dir("ExportDir", folder)
 
-    def _do_export(self):
+    def _do_export(self, formato="dxf"):
+        formato = "svg" if formato == "svg" else "dxf"     # clicked passa un bool
         folder = self.edit_folder.text().strip()
         if not os.path.isdir(folder):
             QMessageBox.warning(self, "Errore", f"Cartella non valida:\n{folder}")
@@ -910,7 +1078,30 @@ class ExportDXFDialog(QDialog):
         from AdvancedNesting.Core.Prefs import set_last_dir
         set_last_dir("ExportDir", folder)
         prefix = self.edit_prefix.text().strip() or "nesting"
-        if self.chk_all.isChecked():
+        if self.taglio:
+            selected = self.checked_sheets()
+            if not selected:
+                return
+            missing = self.taglio['mancanti']([s.Label for s in selected])
+            self.taglio['autorizzati'].clear()
+            if missing:
+                risposta = QMessageBox.question(
+                    self, "Fogli non in magazzino",
+                    "Questi fogli non sono in magazzino:\n" + ", ".join(missing)
+                    + "\n\nVuoi tagliarli lo stesso?\n\n"
+                    "Sì: li esporta e li segna tagliati (le scorte non scendono sotto zero).\n"
+                    "No: restano in attesa, esporta solo gli altri.",
+                    QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel,
+                    QMessageBox.No)
+                if risposta == QMessageBox.Yes:
+                    self.taglio['autorizzati'].update(missing)
+                elif risposta == QMessageBox.No:
+                    selected = [s for s in selected if s.Label not in missing]
+                else:
+                    return
+                if not selected:
+                    return
+        elif self.chk_all.isChecked():
             selected = self.sheets
         else:
             selected = []
@@ -925,6 +1116,7 @@ class ExportDXFDialog(QDialog):
                 QMessageBox.warning(self, "Attenzione", "Seleziona almeno un foglio.")
                 return
         opts = {
+            'formato':         formato,
             'via_sketch':      self.chk_via_sketch.isChecked(),
             'include_border':  self.chk_border.isChecked(),
             'include_copies':  self.chk_copies.isChecked(),
@@ -933,7 +1125,7 @@ class ExportDXFDialog(QDialog):
             'postprocess':     self.chk_postprocess.isChecked(),
         }
         self.result_list = [
-            (s, os.path.join(folder, f"{prefix}_{s.Label}.dxf"), opts)
+            (s, os.path.join(folder, f"{self._file_name(s.Label)}.{formato}"), opts)
             for s in selected
         ]
         self.accept()
@@ -945,15 +1137,16 @@ class ExportDXFCommand:
     def GetResources(self):
         return {
             'Pixmap':   '',
-            'MenuText': 'Esporta DXF',
-            'ToolTip':  'Esporta fogli di nesting in DXF',
+            'MenuText': 'Salva copia DXF',
+            'ToolTip':  'Salva i fogli in DXF senza confermare il taglio: magazzino e pezzi non cambiano',
             'Accel':    'Ctrl+Shift+E',
         }
 
     def IsActive(self):
         return FreeCAD.ActiveDocument is not None
 
-    def Activated(self):
+    def Activated(self, taglio=None):
+        """taglio = {'info', 'mancanti', 'autorizzati', 'registra'}: esportazione tutto-o-niente."""
         doc = FreeCAD.ActiveDocument
         if not doc:
             return
@@ -970,12 +1163,16 @@ class ExportDXFCommand:
         # Se esistono solo template (nesting non ancora eseguito), usa tutti.
         nesting_sheets = [o for o in sheets_all if hasattr(o, 'SheetXOffset')]
         sheets = nesting_sheets if nesting_sheets else sheets_all
+        if taglio is not None:
+            sheets = [s for s in nesting_sheets if s.Label in taglio['info']]
+            if not sheets:
+                return False
         FreeCAD.Console.PrintMessage(
             f"  [Export] {len(sheets)} fogli nesting trovati"
             f" ({len(sheets_all)} totali incluso template)\n"
         )
 
-        dlg = ExportDXFDialog(sheets, Gui.getMainWindow())
+        dlg = ExportDXFDialog(sheets, Gui.getMainWindow(), taglio)
         try:
             accepted = dlg.exec()
         except AttributeError:
@@ -987,28 +1184,72 @@ class ExportDXFCommand:
         except Exception:
             accepted = bool(accepted)
         if not accepted:
-            return
+            return False
 
         from AdvancedNesting.Commands.MicroJointDialog import chiedi_micro_joint
         tipi = {_tipo_pezzo(o.Label) for o in doc.Objects if hasattr(o, 'PartType')}
         joint = chiedi_micro_joint(tipi, Gui.getMainWindow())
         if joint is None:
-            return
+            return False
 
         FreeCAD.Console.PrintMessage("\n" + "="*60 + "\n")
         FreeCAD.Console.PrintMessage("  ESPORTAZIONE DXF\n")
         FreeCAD.Console.PrintMessage("="*60 + "\n")
 
+        jobs, staging = dlg.result_list, None
+        if taglio is not None:
+            folder = os.path.dirname(jobs[0][1])
+            existing = [os.path.basename(p) for _, p, _ in jobs if os.path.exists(p)]
+            if existing and QMessageBox.question(
+                    Gui.getMainWindow(), "File già presenti",
+                    "Sovrascrivere questi file?\n" + "\n".join(existing),
+                    QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+                return False
+            # Si scrive in una cartella provvisoria; gli oggetti temporanei
+            # creati nel documento spariscono annullando la transazione.
+            staging = tempfile.mkdtemp(prefix=".taglio_", dir=folder)
+            targets = [(s.Label, p) for s, p, _ in jobs]
+            jobs = [(s, os.path.join(staging, os.path.basename(p)), o) for s, p, o in jobs]
+            Undo.begin("Esportazione DXF")
+        try:
+            ok = self._export_jobs(doc, jobs, joint, taglio is not None)
+        except Exception:
+            if staging:
+                shutil.rmtree(staging, ignore_errors=True)
+            raise
+        finally:
+            if staging:
+                Undo.end(False)
+        if staging is None:
+            return ok
+        try:
+            if not ok:
+                return False
+            _pubblica(staging, targets, taglio['registra'])
+            return True
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+
+    def _export_jobs(self, doc, jobs, joint, per_taglio):
         exported, errors, lines = 0, 0, []
 
-        for sheet, fpath, opts in dlg.result_list:
+        for sheet, fpath, opts in jobs:
             FreeCAD.Console.PrintMessage(f"\n  Foglio: {sheet.Label}\n")
 
             ok = False
             info = ""
 
             senza_joint = []
-            if joint['enabled']:
+            svg = opts['formato'] == 'svg'
+            difetti = _difetti(doc, sheet)
+            if difetti:
+                ok, info = False, "foglio difettoso, ripeti il Nest: " + "; ".join(difetti[:3])
+                senza_joint = []
+
+            elif svg:
+                ok, info, senza_joint = _export_svg(doc, sheet, fpath, opts, joint)
+
+            elif joint['enabled']:
                 ok, info, senza_joint = _export_con_microjoint(doc, sheet, fpath, opts, joint)
 
             # Percorso principale: Draft -> Sketch -> DXF
@@ -1018,12 +1259,14 @@ class ExportDXFCommand:
                 if not ok:
                     FreeCAD.Console.PrintWarning(f"  [Sketch] Fallback al writer diretto ({info})\n")
 
-            if not ok and not joint['enabled']:
+            if not ok and not difetti and not svg and not joint['enabled']:
                 objs, sheet_x_off, sheet_y_off = _objects_for_sheet(doc, sheet, include_sheet_border=opts['include_border'], include_copies=opts['include_copies'])
                 n_pezzi = sum(1 for o in objs if not hasattr(o, 'SheetType'))
                 FreeCAD.Console.PrintMessage(f"  Oggetti da esportare: {n_pezzi} pezzi{' + bordo foglio' if opts['include_border'] else ''}\n")
                 if n_pezzi == 0 and not opts['include_border']:
                     FreeCAD.Console.PrintWarning(f"  {sheet.Label}: nessun oggetto, saltato\n")
+                    errors += 1
+                    lines.append(f"ERRORE {sheet.Label}: nessun pezzo")
                     continue
 
                 if opts.get('use_ezdxf', True):
@@ -1045,7 +1288,7 @@ class ExportDXFCommand:
             if senza_joint:
                 lines.append(f"ATTENZIONE  {sheet.Label}: {len(senza_joint)} pezzi senza micro joint")
 
-            if ok and opts.get('postprocess', True) and not joint['enabled']:
+            if ok and not svg and opts.get('postprocess', True) and not joint['enabled']:
                 # --- Integrazione Post-Processor ---
                 try:
                     from AdvancedNesting.Commands.dxf_nest_postprocessor import postprocess_dxf
@@ -1059,8 +1302,15 @@ class ExportDXFCommand:
                         FreeCAD.Console.PrintMessage(f"  [PostProcess] Nessuna correzione necessaria.\n")
                 except Exception as e_pp:
                     FreeCAD.Console.PrintWarning(f"  [PostProcess] Errore durante il post-processing: {e_pp}\n")
+                    if per_taglio:
+                        ok = False
+                        info = str(e_pp)
                 # -----------------------------------
 
+            if ok and per_taglio:
+                ok = os.path.isfile(fpath) and os.path.getsize(fpath) > 0
+                if not ok:
+                    info = "File assente o vuoto"
             if ok:
                 FreeCAD.Console.PrintMessage(f"  OK: {fpath}\n")
                 exported += 1
@@ -1072,14 +1322,19 @@ class ExportDXFCommand:
 
         FreeCAD.Console.PrintMessage(f"\n  Risultato: {exported} OK, {errors} errori\n" + "="*60 + "\n\n")
         summary = "\n".join(lines)
-        if errors == 0:
-            QMessageBox.information(Gui.getMainWindow(), f"Esportazione DXF: {exported} fogli", f"Esportazione completata!\n\n{summary}")
-        else:
-            QMessageBox.warning(Gui.getMainWindow(), f"DXF: {exported} OK / {errors} errori", f"Alcuni fogli non esportati:\n\n{summary}\n\nControlla la Console FreeCAD.")
+        if errors == 0 and not per_taglio:
+            QMessageBox.information(Gui.getMainWindow(), f"Copia DXF: {exported} fogli", f"Esportazione completata!\n\n{summary}")
+        elif errors:
+            if per_taglio:
+                summary += "\n\nNessuna modifica a magazzino, pezzi e file."
+            QMessageBox.warning(Gui.getMainWindow(), f"Esportazione: {exported} OK / {errors} errori", f"Alcuni fogli non esportati:\n\n{summary}\n\nControlla la Console FreeCAD.")
+        return errors == 0 and exported == len(jobs) and exported > 0
+
 
 class ExportSVGCommand:
     def GetResources(self):
-        return {'Pixmap': '', 'MenuText': 'Esporta SVG', 'ToolTip': 'Esporta fogli di nesting in SVG'}
+        return {'Pixmap': '', 'MenuText': 'Salva copia SVG',
+                'ToolTip': 'Salva i fogli in SVG senza confermare il taglio: magazzino e pezzi non cambiano'}
     def IsActive(self):
         return FreeCAD.ActiveDocument is not None
     def Activated(self):
@@ -1095,24 +1350,22 @@ class ExportSVGCommand:
         if not folder:
             return
         set_last_dir("ExportDir", folder)
-        try:
-            import importSVG
-        except Exception:
-            FreeCAD.Console.PrintError("importSVG non disponibile\n")
-            return
         exported = 0
-        for sheet in sheets:
-            objs, _xo, _yo = _objects_for_sheet(doc, sheet)
-            if not objs:
+        for sheet in [s for s in sheets if hasattr(s, 'SheetXOffset')]:
+            fpath = os.path.join(folder, _nome_libero(folder, "nesting", sheet.Label, (".svg",)) + ".svg")
+            difetti = _difetti(doc, sheet)
+            if difetti:
+                QMessageBox.warning(Gui.getMainWindow(), "Foglio non salvato",
+                                    f"{sheet.Label}: ripeti il Nest.\n" + "\n".join(difetti[:3]))
                 continue
-            fpath = os.path.join(folder, f"nesting_{sheet.Label}.svg")
-            try:
-                importSVG.export(objs, fpath)
+            ok, info, _ = _export_svg(doc, sheet, fpath, {})
+            if ok:
                 FreeCAD.Console.PrintMessage(f"  OK: {os.path.basename(fpath)}\n")
                 exported += 1
-            except Exception:
-                _log_exc("[SVG export] ")
-        FreeCAD.Console.PrintMessage(f"SVG: {exported} fogli\n\n")
+            else:
+                FreeCAD.Console.PrintWarning(f"  {sheet.Label}: {info}\n")
+        QMessageBox.information(Gui.getMainWindow(), "Copia SVG",
+                                f"Salvati {exported} fogli in:\n{folder}")
 
 class ExportReportCommand:
     def GetResources(self):

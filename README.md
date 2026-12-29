@@ -2,6 +2,9 @@
 
 > **Note:** the user interface is currently available in Italian only.
 
+**Tested:** automated tests on a FreeCAD 26.3.0 development build (2026-09-16), Linux, virtual display.
+Not yet tested on the FreeCAD 26.3 final release or on Windows.
+
 Nesting of 2D parts (DXF import) on sheets: **Bottom-Left Fill** and **DeepNest-style**
 (NFP + genetic algorithm) methods, cavity filling, export to DXF/SVG/HTML report.
 

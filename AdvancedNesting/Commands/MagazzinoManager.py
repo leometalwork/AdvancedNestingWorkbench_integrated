@@ -162,6 +162,17 @@ def scala_dopo_taglio(voce_id, fogli_usati):
             return v["quantita"]
     return None
 
+def scala_scorte(scarico):
+    """Scala più voci con un solo salvataggio: o tutte o nessuna."""
+    data = _load()
+    per_id = {v["id"]: v for v in data["stock"]}
+    for voce_id, n in scarico.items():
+        if voce_id not in per_id or per_id[voce_id]["quantita"] < n:
+            raise MagazzinoError("Stock insufficiente o modificato.")
+    for voce_id, n in scarico.items():
+        per_id[voce_id]["quantita"] -= n
+    _save(data)
+
 def scala_dopo_taglio_multiplo(voci, fogli_da_scalare):
     """
     Scala lo stock usando piu voci dello stesso tipo in sequenza.
@@ -187,8 +198,11 @@ def scala_dopo_taglio_multiplo(voci, fogli_da_scalare):
 # ── RICERCA ───────────────────────────────────────────────────────────────────
 
 def _match(v, larghezza, altezza, spessore, materiale, tol_dim=1.0, tol_sp=0.1):
-    dim_ok = (abs(v["larghezza"] - larghezza) <= tol_dim and
-              abs(v["altezza"]   - altezza)   <= tol_dim)
+    def uguali(w, h):
+        return abs(v["larghezza"] - w) <= tol_dim and abs(v["altezza"] - h) <= tol_dim
+    # Una lamiera rettangolare girata di 90° è la stessa lamiera
+    dim_ok = uguali(larghezza, altezza) or (
+        not v.get("contorno") and uguali(altezza, larghezza))
     sp_ok  = (abs(v["spessore"] - spessore) <= tol_sp) if (spessore and spessore > 0) else True
     mat_str = materiale.strip().lower() if materiale else ""
     mat_ok  = (v["materiale"].strip().lower() == mat_str) if mat_str else True

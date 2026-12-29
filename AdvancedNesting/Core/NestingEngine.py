@@ -237,6 +237,8 @@ class NestingEngine:
             'parts_placed': 0, 'parts_failed': 0,
             'sheets_used': 1,  'efficiency': 0.0, 'waste': 0.0,
         }
+        # Solo nel modo intensivo: cerca gli archi da mettere in fila (più lento)
+        self.archi_in_fila = False
         # Rects già occupate prima del BLF (es. PURE_HOST già piazzati)
         self.pre_placed_rects = []
 
@@ -268,6 +270,14 @@ class NestingEngine:
         self.sheet_thickness = float(getattr(sheet, 'SheetThickness', 0.0) or 0.0)
         self._first_stock_id = str(
             getattr(sheet, 'RequestedStockID', getattr(sheet, 'StockID', '')) or '')
+        orient = str(getattr(sheet, 'SheetOrientation', '') or '')
+
+        def _orientato(w, h):
+            if orient == 'landscape':
+                return max(w, h), min(w, h)
+            if orient == 'portrait':
+                return min(w, h), max(w, h)
+            return w, h
         self._requested = (self.sw, self.sh, self._first_stock_id)
         self._first_stock = None
         self._first_chosen = False
@@ -285,6 +295,14 @@ class NestingEngine:
             self._plan = json.loads(raw) if raw else []
         except Exception as e:
             FreeCAD.Console.PrintWarning(f"  [Magazzino] piano fogli non leggibile: {e}\n")
+        # gli sfridi sagomati hanno un verso fisso
+        for v in self._stock:
+            if not v.get('contorno'):
+                v['larghezza'], v['altezza'] = _orientato(v['larghezza'], v['altezza'])
+        if not any(v['id'] == self._first_stock_id and v.get('contorno') for v in self._stock):
+            w, h = _orientato(self.sw, self.sh)
+            if (w, h) != (self.sw, self.sh):
+                self.sw, self.sh = self._res_w, self._res_h = w, h
         if self.sheet_choice != MANUALE:
             self._plan = []   # il piano del popup vale solo in modalità manuale
         for v in self._stock:
@@ -405,6 +423,9 @@ class NestingEngine:
     # fusione con gli angoli suggeriti da altri pezzi/forme.
     def _angles_for(self, part):
         """Angoli di prova per QUESTO pezzo: base comune + propri suggeriti."""
+        fixed = getattr(part, 'FixedAngles', '')     # coppie con verso scelto
+        if fixed:
+            return [int(a) for a in fixed.split(',')]
         angles = list(self.rotation_angles)
         try:
             sa = getattr(part, 'SuggestedAngles', '')
@@ -2220,6 +2241,12 @@ class NestingEngine:
             if should_stop:
                 raise NestingCancelled()
 
+    def pack_unified(self):
+        """Motore unificato sulla sagoma reale (vedi Core/Unificato.py)."""
+        FreeCAD.Console.PrintMessage("\n[NESTING - Unificato, sagoma reale]\n")
+        from AdvancedNesting.Core.Unificato import pack
+        return self._run_profiled(pack, self)
+
     def pack_bottom_left(self):
         """Bottom-Left Fill: riempie il foglio corrente al massimo prima di aprirne uno nuovo."""
         FreeCAD.Console.PrintMessage("\n[NESTING - Bottom-Left Fill]\n")
@@ -2738,6 +2765,19 @@ class NestingEngine:
 
         all_placed = []
 
+        # ── ARCHI IN FILA ────────────────────────────────────────────────────
+        fila = []
+        try:
+            if self.archi_in_fila:
+                from AdvancedNesting.Core.FilaArchi import piazza_fila
+                fila = piazza_fila(self, sheets, sorted_parts)
+        except Exception as _fe:
+            FreeCAD.Console.PrintWarning(f"  [FILA] saltata: {_fe}\n")
+        all_placed.extend(fila)
+        self.statistics['parts_placed'] += len(fila)
+        _fila_names = {p.Name for p in fila}
+        sorted_parts = [p for p in sorted_parts if p.Name not in _fila_names]
+
         # ── CRESCENT NESTING ANALITICO ────────────────────────────────────────
         # Per coppie di mezzalune: calcola incastro testa-coda analiticamente,
         # senza rasterizzazione. Veloce e preciso. Se riesce, rimuove i pezzi
@@ -2749,7 +2789,8 @@ class NestingEngine:
             # pezzo che innesca la ricerca, mentre il partner puo' essere
             # concavo oppure convesso. Il PairInterlock filtra i seed in modo
             # che almeno uno dei due sia una vera mezzaluna.
-            _remaining = list(sorted_parts)
+            _interlock = getattr(self, 'pair_interlock', True)     # casella "Interlock attivo"
+            _remaining = list(sorted_parts) if _interlock and not fila else []
             _col_x     = 0.0
             _all_placed_names  = set()
             _all_crescent_names = {
@@ -2996,7 +3037,7 @@ class NestingEngine:
         # Non modifica la rotazione né la geometria del pezzo.
         try:
             self._compact_placed_layout(sheets, all_placed,
-                                         skip_names=_cavity_placed_names)
+                                         skip_names=_cavity_placed_names | _fila_names)
         except NestingCancelled:
             raise
         except Exception as _compact_e:
@@ -3385,10 +3426,7 @@ class NestingEngine:
             # piazzati include l'originale stesso + le sue istanze
             qty_residua = max(0, qty_originale - piazzati)
 
-            try:
-                obj.Quantity = qty_residua
-            except Exception:
-                pass
+            # Il nest è solo una proposta: la quantità richiesta non si tocca.
 
             if base in residui:
                 continue  # una riga per pezzo, non per copia
@@ -3466,139 +3504,8 @@ class NestingEngine:
         E' una fase SECONDARIA: DeepNest resta responsabile del layout
         principale; qui recuperiamo spazio che il NFP principale non usa.
         """
-        if not unplaced_parts or not sheets_meta:
-            return [], list(unplaced_parts)
-
-        # Costruisce una struttura compatibile con _build_real_occupancy().
-        sheets = []
-        for i, meta in enumerate(sheets_meta):
-            sheets.append({
-                'x_off': meta.get('x_off', 0.0),
-                'y_off': meta.get('y_off', 0.0),
-                'label': meta.get('label', f'Foglio_{i+1:02d}'),
-                'rects': [],
-                'width': meta.get('width', self.sw),
-                'height': meta.get('height', self.sh),
-                'sheet_obj': meta.get('sheet_obj'),
-            })
-
-        # Ricostruisce le entry dai pezzi gia' piazzati, usando il loro
-        # NestSheetName per sapere su quale foglio si trovano.
-        for part in all_placed:
-            label = getattr(part, 'NestSheetName', '')
-            si = None
-            for i, sh in enumerate(sheets):
-                if sh['label'] == label:
-                    si = i
-                    break
-            if si is None:
-                # fallback: primo foglio
-                si = 0
-            try:
-                # FIX: Shape.BoundBox di un Part::Feature e' GIA' in coordinate
-                # globali (include il Placement). Prima si sommava anche
-                # Placement.Base: il centro risultava spostato e la griglia di
-                # occupazione dei fogli precedenti marcava la zona SBAGLIATA
-                # (rischio di sovrapposizioni). Inoltre il pezzo non veniva
-                # registrato in _placed_obj_by_key, quindi era trattato come
-                # bbox pieno invece di usare la sagoma reale (fori compresi).
-                bb = part.Shape.BoundBox
-                cx = (bb.XMin + bb.XMax) / 2.0
-                cy = (bb.YMin + bb.YMax) / 2.0
-                sheets[si]['rects'].append(
-                    (cx, cy, bb.XLength, bb.YLength, self._gap_for(part)))
-                self._placed_obj_by_key[(round(cx, 0), round(cy, 0))] = part
-            except Exception:
-                pass
-
-        # L'occupancy matcher della fase esistente puo' identificare l'oggetto
-        # per centro; per Fill-Hole aggiungiamo una mappa esplicita locale.
-        remaining = list(unplaced_parts)
-        recovered = []
-        res = self.HTT_GRID_MM
-
-        for si, sh in enumerate(sheets):
-            if not remaining:
-                break
-            try:
-                occupied, f_cols, f_rows = self._build_real_occupancy(sh, res)
-            except Exception as e:
-                FreeCAD.Console.PrintWarning(f"  [FILL-HOLE] foglio {si+1}: {e}\n")
-                continue
-
-            # pezzi grandi prima: lasciare i piccoli per gli spazi residui.
-            candidates = sorted(
-                remaining,
-                key=lambda p: (self._bbox(p, 0)[0] or 0) * (self._bbox(p, 0)[1] or 0),
-                reverse=True)
-
-            # PERF/UI FIX: questo passaggio (FILL-HOLE / riempimento cavità)
-            # non chiamava MAI self._tick(), a differenza del BLF e della GA
-            # di DeepNest — per foglio+pezzi numerosi restava quindi senza
-            # aggiornare il popup di avanzamento né controllare "Stop" per
-            # tutta la sua durata, dando l'impressione che il programma si
-            # fosse bloccato proprio in questa fase.
-            _fh_total = max(1, len(candidates))
-            for _fh_idx, part in enumerate(candidates, start=1):
-                self._tick(_fh_idx, _fh_total,
-                           f"Riempimento cavità — foglio {si+1}, {part.Label}")
-                if part not in remaining:
-                    continue
-                placed = False
-                for angle in self._angles_for(part):
-                    try:
-                        p_grid, p_cols, p_rows, pw, ph = self._rasterize_shape(part, angle, res)
-                    except Exception:
-                        continue
-                    if not p_grid or not pw or not ph:
-                        continue
-                    if pw > sh['width'] - 2*self.border_margin or ph > sh['height'] - 2*self.border_margin:
-                        continue
-
-                    # PERF FIX: stesso pre-filtro applicato a GAP-FILL — conta
-                    # le celle libere totali prima di lanciare la scansione
-                    # completa (utile soprattutto quando restano pezzi con
-                    # cavità reale enorme, es. rondelle, o quando il foglio è
-                    # già quasi pieno).
-                    try:
-                        import numpy as _np_fh
-                        _free_fh = int(_np_fh.count_nonzero(
-                            ~_np_fh.asarray(occupied, dtype=bool)))
-                        if _free_fh < p_cols * p_rows:
-                            continue
-                    except Exception:
-                        pass
-
-                    pos = self._find_fit_in_occupancy(
-                        occupied, p_grid, p_cols, p_rows, pw, ph, f_cols, f_rows,
-                        size=(sh['width'], sh['height']))
-                    if pos is None:
-                        continue
-                    oc, or_ = pos
-                    cx = sh['x_off'] + oc*res + pw/2.0
-                    cy = sh['y_off'] + or_*res + ph/2.0
-                    try:
-                        self._place_part(part, cx, cy, angle, sheet_label=sh['label'])
-                        w_real, h_real = self._bbox(part, angle)
-                        sh['rects'].append(self._make_placed_entry(
-                            part, cx, cy, w_real or pw, h_real or ph, angle))
-                        self._update_occupancy(
-                            occupied, p_grid, p_cols, p_rows, oc, or_,
-                            f_cols, f_rows, part=part)
-                        recovered.append(part)
-                        remaining.remove(part)
-                        placed = True
-                        FreeCAD.Console.PrintMessage(
-                            f"  ✓ [FILL-HOLE] {part.Label} → foglio {si+1} "
-                            f"({cx:.0f},{cy:.0f}) {pw:.0f}×{ph:.0f} ang={angle}°\n")
-                        break
-                    except Exception as e:
-                        FreeCAD.Console.PrintWarning(
-                            f"  [FILL-HOLE] piazzamento {part.Label}: {e}\n")
-                if not placed:
-                    continue
-
-        return recovered, remaining
+        from AdvancedNesting.Core.TrueShapeNest import riempi
+        return riempi(self, sheets_meta, all_placed, unplaced_parts)
 
     # ── DeepNest: NFP (Minkowski/pyclipper) + algoritmo genetico ─────────────
 
@@ -3606,7 +3513,13 @@ class NestingEngine:
         """Wrapper sottile: esegue l'implementazione reale sotto cProfile
         se PROFILE_ENABLED (vedi _run_profiled), cosi' anche l'algoritmo
         DeepNest genetico ha lo stesso report diagnostico del BLF."""
-        return self._run_profiled(self._pack_deepnest_impl, population, generations)
+        def run():
+            return self._run_profiled(self._pack_deepnest_impl, population, generations)
+
+        if getattr(self, 'pair_interlock', False) and self.parts:
+            from AdvancedNesting.Core.CoppieDeepNest import pack
+            return pack(self, run)
+        return run()
 
     def _pack_deepnest_impl(self, population=None, generations=None):
         """
@@ -3640,6 +3553,16 @@ class NestingEngine:
             return []
 
         self._choose_first_sheet()
+        try:
+            from AdvancedNesting.Core.FilaArchi import famiglie
+            in_fila = famiglie(self, parts) if self.archi_in_fila else []
+        except Exception as _fe:
+            in_fila = []
+            FreeCAD.Console.PrintWarning(f"  [FILA] controllo saltato: {_fe}\n")
+        if in_fila:
+            FreeCAD.Console.PrintMessage(
+                "  [DeepNest] archi da mettere in fila — uso Bottom-Left Fill.\n")
+            return self._pack_blf()
         # DeepNest calcola su un'unica misura di foglio. Se un pezzo non entra
         # in quello scelto, o il lavoro lo supera e il magazzino offre altre
         # misure, si usa il Bottom-Left che sceglie il foglio caso per caso.
@@ -3754,6 +3677,7 @@ class NestingEngine:
             # restano a passi di 90). Solo per forme ruotabili.
             uniform_angles_by_group[gid] = list(group_angles)
             if (getattr(self, 'uniform_45_seeds', True)   # False = solo passi di 90
+                    and not getattr(sample, 'FixedAngles', '')
                     and len(group_angles) > 1 and variants[gid]):
                 for angle in sorted({(a + 45) % 360 for a in group_angles} - set(group_angles)):
                     self._tick()
@@ -3870,7 +3794,8 @@ class NestingEngine:
                 aree[gid] = abs(_polygon_area2(poly)) / 2.0
                 ingombri[gid] = self._size_options(group_parts[gid][0])
             placements, voci = componi_fogli(
-                part_ids, aree, ingombri, self._stock, self.border_margin, _nest)
+                part_ids, aree, ingombri, self._stock, self.border_margin, _nest,
+                riserva=(self.sw, self.sh))
             misure = [(v['larghezza'], v['altezza'], v) for v in voci]
             sheets_used = len(voci)
         else:

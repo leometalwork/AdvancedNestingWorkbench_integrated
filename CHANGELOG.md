@@ -1,13 +1,54 @@
 # Changelog
 
-## 1.1.1 - 2026-12-27
+## 1.2.0 - 2026-12-29
 
-- Parts list: the name column showed the internal part identifier (a hash) instead of the file name.
-- Parts list: the "Da tagliare" filter was always empty after a successful nesting. It now lists every part
-  that still has copies to cut; "Tagliati" lists the parts whose cut was confirmed. Placed parts show a green
-  check, fully cut parts a scissors icon.
-- The "pezzi da tagliare" message after adding a sheet lists part names, not identifiers.
-- Added `tests/test_parts_list.py` (plain Python, no FreeCAD needed).
+### Missing sheets
+
+- When the stock runs out the nesting still opens new sheets (Unificato, Bottom-Left, DeepNest).
+- "Conferma Taglio" asks whether to cut the sheets that are not in stock.
+
+### Pair orientation
+
+- "Orientamento coppie": Automatico, 0°, 45°, 90° (Unificato and DeepNest).
+- Unificato in automatic mode compares the orientations and, for equal length, prefers the flattest front.
+
+### Interlock switch and status lights
+
+- "Interlock attivo" (on by default) in the guided window, for every method.
+- Status lights in the settings tab; the 45° box now also controls DeepNest.
+- "Unificato" was missing from the guided window.
+
+### Pair interlock for DeepNest
+
+- Optional "Incastro a coppie" (off by default): two equal parts without holes are placed as one.
+
+### Unified engine
+
+- New algorithm "Unificato — sagoma reale": head-to-tail / nested pairs, holes first, fill direction,
+  several attempts in memory, best one applied. The other algorithms are unchanged.
+
+### Separate outlines
+
+- DXF import: each separate outline becomes its own part; open lines outside every outline are reported.
+- The panel timer stops while the panel is hidden.
+
+### Fill-hole fix
+
+- DeepNest: the fill-hole pass works on the real shapes (no more overlaps or parts past the sheet edge)
+  and takes parts from the top, so what stays behind is one block.
+- A sheet with overlapping parts or parts outside it can be neither exported nor confirmed as cut.
+
+### Cutting and stock
+
+- Parts list shows the part name instead of its internal identity key.
+- Nesting no longer overwrites the `Quantity` property.
+- "Conferma Taglio": choose any sheets within stock, one DXF each, all or nothing.
+- Exported sheets and their parts stay visible in light grey; new summary table and "Nuovo Nest" button.
+- A DXF writer that skips a contour now reports a failure; quantity 0 can be raised again.
+- "Aggiungi al Nest" applies the per-part gap.
+- Cut confirmation can export SVG; it suggests file names that do not overwrite existing ones.
+- Toolbar exports renamed to "Salva copia DXF/SVG"; the chosen folder is saved at once.
+- The stock analysis is recalculated when the stock changes.
 
 ## 1.1.0 - 2026-12-26
 

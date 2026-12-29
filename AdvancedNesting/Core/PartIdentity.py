@@ -21,6 +21,8 @@ def part_key(obj):
     source = getattr(obj, "SourceFile", "")
     if source and not key.startswith("file:"):
         text = "%s|%.1f|%.1f" % (source, obj.Shape.Area, obj.Shape.Length)
+        if getattr(obj, "DXFPiece", 0):
+            text += "|%d" % obj.DXFPiece
         key = "file:" + hashlib.sha1(text.encode("utf-8")).hexdigest()
         _prop(obj, "App::PropertyString", "PartID", key)
     elif not key:
@@ -47,6 +49,95 @@ def active_parts(doc):
             if hasattr(o, "PartType") and not getattr(o, "NestExcluded", False)]
 
 
+GRIGIO = (0.82, 0.82, 0.82, 1.0)
+BLU_FOGLIO = (0.0, 0.5, 1.0, 1.0)
+
+
+def is_cut(obj):
+    """Pezzo tagliato, ancora visibile in grigio sul suo foglio."""
+    return bool(getattr(obj, "CutDone", False))
+
+
+def _colora(obj, shape, line):
+    view = getattr(obj, "ViewObject", None)
+    if view is None:
+        return
+    for name, value in (("ShapeColor", shape), ("LineColor", line), ("PointColor", line)):
+        if value is not None and hasattr(view, name):
+            setattr(view, name, value)
+
+
+def mark_cut(obj):
+    """Solo dati (annullabili con la transazione): i colori sono in paint_cut."""
+    view = getattr(obj, "ViewObject", None)
+    if view is not None and hasattr(view, "ShapeColor"):
+        _prop(obj, "App::PropertyColor", "CutColor", view.ShapeColor)
+        _prop(obj, "App::PropertyColor", "CutLineColor", view.LineColor)
+    add_cut(obj, 1)
+    set_excluded(obj, True)
+    _prop(obj, "App::PropertyBool", "CutDone", True)
+
+
+def mark_sheet_cut(sheet):
+    if not hasattr(sheet, "SheetCut"):
+        sheet.addProperty("App::PropertyBool", "SheetCut", "Taglio", "Foglio già tagliato")
+    sheet.SheetCut = True
+
+
+def paint_cut(objs):
+    for obj in objs:
+        _colora(obj, GRIGIO, GRIGIO)
+
+
+def purge_cut(doc):
+    """Prima di un nuovo nest: toglie pezzi e segni dei tagli precedenti.
+
+    Il conteggio dei tagliati resta su un solo oggetto per tipo di pezzo.
+    """
+    groups = {}
+    for o in doc.Objects:
+        if hasattr(o, "PartType"):
+            groups.setdefault(part_key(o), []).append(o)
+    for group in groups.values():
+        cut = [o for o in group if is_cut(o)]
+        if not cut:
+            continue
+        alive = [o for o in group if not is_cut(o)]
+        keeper = alive[0] if alive else cut[0]
+        total = sum(getattr(o, "CutCount", 0) for o in group)
+        label = group[0].Label
+        for o in group:
+            if getattr(o, "CutCount", 0):
+                o.CutCount = 0
+        _prop(keeper, "App::PropertyInteger", "CutCount", total)
+        if not alive:       # tutto tagliato: resta un esemplare nascosto, per la lista
+            keeper.CutDone = False
+            keeper.NestSheetName = ""
+            _colora(keeper, getattr(keeper, "CutColor", None),
+                    getattr(keeper, "CutLineColor", None))
+            if getattr(keeper, "ViewObject", None) is not None:
+                keeper.ViewObject.Visibility = False
+        for o in cut:
+            if o != keeper:
+                doc.removeObject(o.Name)
+        if keeper.Label != label:
+            keeper.Label = label
+    for o in doc.Objects:
+        if getattr(o, "SheetCut", False):
+            o.SheetCut = False
+            _colora(o, None, BLU_FOGLIO)
+
+
+def summary(doc):
+    """Riepilogo pezzi, ricavato solo dal documento (vale anche dopo la riapertura)."""
+    parts = [o for o in doc.Objects if hasattr(o, "PartType")]
+    active = active_parts(doc)
+    cut = sum(getattr(o, "CutCount", 0) for o in parts)
+    waiting = sum(1 for o in active if getattr(o, "NestSheetName", ""))
+    return {"richiesti": cut + len(active), "tagliati": cut, "attesa": waiting,
+            "non_piazzati": len(active) - waiting, "rimasti": len(active)}
+
+
 def keys_for_labels(doc, labels):
     wanted = set(labels)
     return [part_key(o) for o in doc.Objects
@@ -56,9 +147,14 @@ def keys_for_labels(doc, labels):
 def reset_layout(doc, gap=20.0):
     """Rimuove le copie generate e dispone i pezzi in griglia senza sovrapporli."""
     from FreeCAD import Placement, Vector, Rotation
+    purge_cut(doc)
     for o in [o for o in doc.Objects if getattr(o, "NestCopy", False)]:
         doc.removeObject(o.Name)
-    parts = [o for o in doc.Objects if hasattr(o, "PartType")]
+    parts = [o for o in doc.Objects if hasattr(o, "PartType")
+             and not (getattr(o, "NestExcluded", False) and getattr(o, "CutCount", 0))]
+    for part in parts:
+        if getattr(part, "NestSheetName", ""):
+            part.NestSheetName = ""
     x = y = row_h = 0.0
     for i, part in enumerate(parts):
         part.Placement = Placement(Vector(0, 0, 0), Rotation(0, 0, 0))
@@ -105,32 +201,3 @@ def report_overlaps(doc):
         except Exception:
             pass
     return found
-
-
-# ── Stato dei pezzi nella lista (funzioni pure, provabili senza FreeCAD) ─────
-def part_state(key, attivi, tagliati, unplaced, attesa, piazzati):
-    """Stato di un tipo di pezzo nella lista pezzi.
-
-    attivi    {chiave: copie ancora da tagliare}   (copie non escluse)
-    tagliati  {chiave: pezzi gia' tagliati}         (registro CutCount)
-    unplaced  chiavi non piazzate dal motore
-    attesa    chiavi piazzate su un foglio che non e' in magazzino
-    piazzati  chiavi con almeno una copia piazzata su un foglio
-    """
-    if attivi.get(key, 0) == 0:
-        return "tagliato" if tagliati.get(key) else "escluso"
-    if key in unplaced:
-        return "da_tagliare"
-    if key in attesa:
-        return "attesa"
-    return "piazzato" if key in piazzati else "neutro"
-
-
-def in_filter(filtro, key, attivi, tagliati):
-    """True se il tipo di pezzo va mostrato con il filtro scelto."""
-    if filtro == "tagliati":
-        return bool(tagliati.get(key))
-    if filtro == "da_tagliare":
-        return attivi.get(key, 0) > 0
-    return True
-

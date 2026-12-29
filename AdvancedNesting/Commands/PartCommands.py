@@ -172,7 +172,16 @@ from AdvancedNesting.Core.PartIdentity import share_identity
 import_notes = []   # riepilogo mostrato a fine importazione
 
 
-def _import_dxf_direct(dxf_path):
+piece_count = {}    # file -> numero di contorni esterni separati
+
+
+def _inside(face, shape):
+    """True se tutti i punti di `shape` stanno nella faccia (bordo compreso)."""
+    return all(face.isInside(p, 0.1, True)
+               for e in shape.Edges for p in e.discretize(9))
+
+
+def _import_dxf_direct(dxf_path, piece=0):
     """
     Legge un file DXF con ezdxf e costruisce un Part.Compound con TUTTE
     le entità geometriche (LINE, CIRCLE, ARC, LWPOLYLINE, POLYLINE, SPLINE, ELLIPSE).
@@ -359,13 +368,41 @@ def _import_dxf_direct(dxf_path):
 
     if built_faces:
         built_faces.sort(key=lambda f: f.Area, reverse=True)
-        outer = built_faces[0]
-        separate = []
-        for hole in built_faces[1:]:
+        # Ogni contorno esterno separato è un pezzo a sé: un pezzo "sparso"
+        # verrebbe posato guardando solo il contorno più grande.
+        mains = []          # [(faccia piena, [contorni interni])]
+        for face in built_faces:
+            for full, inner in mains:
+                if _inside(full, face):
+                    inner.append(face)
+                    break
+            else:
+                mains.append((face, []))
+        piece_count[dxf_path] = len(mains)
+        if len(mains) > 1:
+            notes.append(f"{len(mains)} sagome separate nel file: ognuna è un pezzo a sé")
+        piece = min(piece, len(mains) - 1)
+        outer, separate = mains[piece][0], []
+        for hole in mains[piece][1]:
             if outer.common(hole).Area > 0.5 * hole.Area:
                 outer = outer.cut(hole)
-            else:
+            else:                       # isola dentro un foro
                 separate.extend(hole.OuterWire.Edges)
+        # Linee aperte: restano col pezzo che le contiene
+        outside = 0
+        for chain in chains:
+            try:
+                wire = Part.Wire(chain)
+                if wire.isClosed():
+                    continue
+            except Exception:
+                wire = Part.makeCompound(chain)
+            if _inside(mains[piece][0], wire):
+                separate.extend(chain)
+            elif not any(_inside(full, wire) for full, _ in mains):
+                outside += len(chain)
+        if outside:
+            notes.append(f"{outside} linee aperte fuori da ogni contorno NON importate")
         # PERF FIX (diagnosi v15.8): alcuni DXF (tipicamente esportati da
         # simulazioni di piega/unfold) descrivono un contorno con centinaia
         # di segmenti minuscoli collineari invece di poche linee/archi puliti
@@ -393,16 +430,6 @@ def _import_dxf_direct(dxf_path):
         # Compound di Face (invece che di soli Edge): mantiene tutti gli
         # edge originali disponibili (outer.Edges) MA ora .Faces non è vuoto,
         # quindi detect_pair_candidate/_outer_face funzionano.
-        # Linee aperte (incisioni, asole) e contorni separati restano nel pezzo
-        for chain in chains:
-            try:
-                if not Part.Wire(chain).isClosed():
-                    separate.extend(chain)
-            except Exception:
-                separate.extend(chain)
-        if separate:
-            notes.append(f"{len(separate)} entità fuori dal contorno chiuso (linee aperte "
-                         "o sagome separate) conservate nello stesso pezzo: controllale")
         if outer.Faces:
             compound = Part.makeCompound([outer] + separate)
         else:
@@ -470,7 +497,7 @@ def _import_dxf_direct(dxf_path):
     except Exception as _ne:
         FreeCAD.Console.PrintWarning(f"  [dxf-direct] Normalizzazione fallita: {_ne}\n")
 
-    for note in notes:
+    for note in (notes if piece == 0 else []):
         FreeCAD.Console.PrintWarning(f"  [dxf-direct] {os.path.basename(dxf_path)}: {note}\n")
         import_notes.append(f"{os.path.basename(dxf_path)}: {note}")
 
@@ -893,14 +920,20 @@ class ImportDXFCommand:
                 _cached_analysis = None
 
                 primo = None
-                for i in range(qty_per_file):
+                jobs = [(0, i) for i in range(qty_per_file)]
+                for piece, i in jobs:
+                    if i == 0:
+                        _cached_compound = _cached_analysis = primo = None
                     FreeCAD.Console.PrintMessage(
                         f"  [{i+1}/{qty_per_file}] Import diretto ezdxf...\n")
 
                     if _cached_compound is not None:
                         compound, info = _cached_compound.copy(), 0
                     else:
-                        compound, info = _import_dxf_direct(dxf_file)
+                        compound, info = _import_dxf_direct(dxf_file, piece)
+                        if piece == 0 and i == 0 and compound is not None:
+                            jobs += [(p, j) for p in range(1, piece_count.get(dxf_file, 1))
+                                     for j in range(qty_per_file)]
 
                     if compound is None:
                         FreeCAD.Console.PrintError(f"  Importazione fallita: {info}\n")
@@ -921,6 +954,9 @@ class ImportDXFCommand:
                     parte = doc.addObject("Part::Feature", part_name)
                     parte.Shape = compound
                     _tag_as_part(parte, f"DXF_{nome_file}", dxf_file)
+                    if piece:
+                        parte.addProperty("App::PropertyInteger", "DXFPiece", "Nesting", "")
+                        parte.DXFPiece = piece
                     # Le copie dello stesso file sono lo stesso pezzo
                     primo = primo or parte
                     share_identity(primo, parte)
@@ -1003,7 +1039,7 @@ class ImportDXFCommand:
                         f"  ✓ [{i+1}/{qty_per_file}] Parte creata: {part_name}\n")
 
                 FreeCAD.Console.PrintMessage(
-                    f"\n✓ Totale parti create: {len(parti_create)}/{qty_per_file}\n")
+                    f"\n✓ Totale parti create: {len(parti_create)}/{len(jobs)}\n")
                 FreeCAD.Console.PrintMessage("="*60 + "\n\n")
 
             except Exception as e:

@@ -14,7 +14,7 @@ def chiedi_micro_joint(tipi, parent=None):
     dlg.setWindowTitle("Micro joint")
     dlg.setMinimumWidth(380)
     root = QVBoxLayout(dlg)
-    chk = QCheckBox("Attiva micro joint nel DXF esportato")
+    chk = QCheckBox("Attiva micro joint nel file esportato")
     chk.setChecked(cfg["enabled"])
     root.addWidget(chk)
 
