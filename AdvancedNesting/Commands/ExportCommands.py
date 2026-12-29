@@ -951,9 +951,9 @@ class ExportDXFDialog(QDialog):
         self.chk_ezdxf.setChecked(True)
         self.chk_ezdxf.setEnabled(False)
 
-        self.chk_postprocess = QCheckBox("Applica Post-Processor (Fix LINE/CIRCLE)")
+        self.chk_postprocess = QCheckBox("Applica Post-Processor (Fix LINE)")
         self.chk_postprocess.setChecked(True)
-        self.chk_postprocess.setToolTip("Converte SPLINE degeneri in LINE e SPLINE circolari in CIRCLE")
+        self.chk_postprocess.setToolTip("Converte le SPLINE degeneri in LINE")
 
         go.addWidget(self.chk_border)
         go.addWidget(self.chk_copies)

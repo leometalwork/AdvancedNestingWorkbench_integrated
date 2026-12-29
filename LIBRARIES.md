@@ -1,6 +1,6 @@
 # AdvancedNestingWorkbench — librerie / libraries
 
-Target FreeCAD: 1.1.x, Python 3.12, tested on Snap (x86_64).
+Tested on FreeCAD 26.3.0 RC2, Python 3.12, Snap (x86_64).
 
 ## Come vengono fornite le dipendenze / How dependencies are provided
 

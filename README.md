@@ -2,7 +2,7 @@
 
 > **Note:** the user interface is currently available in Italian only.
 
-**Tested:** automated tests on a FreeCAD 26.3.0 development build (2026-09-16), Linux, virtual display.
+**Tested:** version 1.2.0 on FreeCAD 26.3.0 RC2 (Snap, Ubuntu Core 24, x86_64, Python 3.12).
 Not yet tested on the FreeCAD 26.3 final release or on Windows.
 
 Nesting of 2D parts (DXF import) on sheets: **Bottom-Left Fill** and **DeepNest-style**

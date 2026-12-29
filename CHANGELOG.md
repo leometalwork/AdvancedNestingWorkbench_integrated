@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1 - 2026-12-29
+
+- Documentation: tested FreeCAD version updated; outdated 1.0.1 PDF manuals removed.
+- Post-processor option no longer mentions circle conversion.
+
 ## 1.2.0 - 2026-12-29
 
 ### Missing sheets
