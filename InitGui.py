@@ -110,7 +110,7 @@ if not os.path.isfile(_anw_icon):
 _anw_publish(_wb_name=_wb_name, _wb_dir=_wb_dir, _anw_icon=_anw_icon)
 
 class AdvancedNestingWorkbench(Gui.Workbench):
-    """Workbench Nesting Professionale v3.0 - UI Redesign"""
+    """Workbench Nesting Professionale"""
 
     MenuText = "Advanced Nesting"
     ToolTip  = "Nesting automatico 2D professionale"
@@ -118,50 +118,49 @@ class AdvancedNestingWorkbench(Gui.Workbench):
 
     def Initialize(self):
         # Carica moduli
-        try:
-            import AdvancedNesting.Commands.SheetCommands as _sc
-            import AdvancedNesting.Commands.PartCommands as _pc
-            import AdvancedNesting.Commands.NestingCommands as _nc
-            import AdvancedNesting.Commands.ExportCommands as _ec
-            import AdvancedNesting.UI.Panels as _panels
-        except Exception as e:
-            FreeCAD.Console.PrintWarning(f"Errore caricamento moduli: {e}\n")
+        import importlib
+        for name in ("Commands.SheetCommands", "Commands.PartCommands",
+                     "Commands.NestingCommands", "Commands.ExportCommands", "UI.Panels"):
+            try:
+                importlib.import_module("AdvancedNesting." + name)
+            except Exception as e:
+                FreeCAD.Console.PrintError(f"[AdvancedNesting] {name}: {e}\n")
 
         # ── Toolbar Riorganizzata ──────────────────────────────────
         self.appendToolbar("Nesting - Setup",
-                           ["Nesting_ShowPanel", "Sheet_Create", "Sheet_GridConfig", "Part_ImportDXF"])
+                           ["AdvancedNesting_Nesting_ShowPanel", "AdvancedNesting_Sheet_Create", "AdvancedNesting_Sheet_GridConfig", "AdvancedNesting_Part_ImportDXF"])
         
         self.appendToolbar("Nesting - Gestione",
-                           ["Part_Add", "Part_Delete", "Nesting_Clear"])
+                           ["AdvancedNesting_Part_Add", "AdvancedNesting_Part_Delete", "AdvancedNesting_Nesting_Clear"])
 
         self.appendToolbar("Nesting - Algoritmi",
-                           ["Nesting_Auto", "Nesting_Statistics"])
+                           ["AdvancedNesting_Nesting_Auto", "AdvancedNesting_Nesting_Statistics"])
         
         self.appendToolbar("Nesting - Esporta",
-                           ["Export_DXF", "Export_SVG", "Export_Report"])
+                           ["AdvancedNesting_Export_DXF", "AdvancedNesting_Export_SVG", "AdvancedNesting_Export_Report"])
 
         # ── Menu Riorganizzato ───────────────────────────────────
         self.appendMenu("Nesting", [
-            "Nesting_ShowPanel",
+            "AdvancedNesting_Nesting_ShowPanel",
             "Separator",
-            "Sheet_Create",
-            "Sheet_GridConfig",
+            "AdvancedNesting_Sheet_Create",
+            "AdvancedNesting_Sheet_GridConfig",
             "Separator",
-            "Part_ImportDXF",
-            "Part_Add",
-            "Part_Delete",
+            "AdvancedNesting_Part_ImportDXF",
+            "AdvancedNesting_Part_Add",
+            "AdvancedNesting_Part_Delete",
             "Separator",
-            "Nesting_Clear",
+            "AdvancedNesting_Nesting_Clear",
             "Separator",
-            "Nesting_Auto",
-            "Nesting_Statistics",
+            "AdvancedNesting_Nesting_Auto",
+            "AdvancedNesting_Nesting_Statistics",
             "Separator",
-            "Export_DXF",
-            "Export_SVG",
-            "Export_Report",
+            "AdvancedNesting_Export_DXF",
+            "AdvancedNesting_Export_SVG",
+            "AdvancedNesting_Export_Report",
         ])
 
-        FreeCAD.Console.PrintMessage("Advanced Nesting Workbench v3.0 caricato\n")
+        FreeCAD.Console.PrintMessage("Advanced Nesting Workbench caricato\n")
 
     def Activated(self):
         try:
@@ -169,6 +168,14 @@ class AdvancedNestingWorkbench(Gui.Workbench):
             NestingDock.show()
         except Exception:
             pass
+
+    def Deactivated(self):
+        try:
+            from AdvancedNesting.UI.Panels import NestingDock
+            if NestingDock._instance:
+                NestingDock._instance.hide()
+        except Exception as e:
+            FreeCAD.Console.PrintWarning(f"[AdvancedNesting] {e}\n")
 
     def GetClassName(self):
         return "Gui::PythonWorkbench"

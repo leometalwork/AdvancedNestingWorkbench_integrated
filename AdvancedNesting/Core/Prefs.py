@@ -37,6 +37,7 @@ def set_last_dir(key, path):
         d = path if os.path.isdir(path) else os.path.dirname(path)
         if d and os.path.isdir(d):
             _p().SetString("LastDir_" + key, d)
+            FreeCAD.saveParameter()     # su disco subito, non solo alla chiusura
     except Exception:
         pass
 

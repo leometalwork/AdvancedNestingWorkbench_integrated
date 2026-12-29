@@ -1,5 +1,67 @@
 # Changelog
 
+## 1.2.0 - 2026-12-29
+
+### Missing sheets
+
+- When the stock runs out the nesting still opens new sheets (Unificato, Bottom-Left, DeepNest).
+- "Conferma Taglio" asks whether to cut the sheets that are not in stock.
+
+### Pair orientation
+
+- "Orientamento coppie": Automatico, 0°, 45°, 90° (Unificato and DeepNest).
+- Unificato in automatic mode compares the orientations and, for equal length, prefers the flattest front.
+
+### Interlock switch and status lights
+
+- "Interlock attivo" (on by default) in the guided window, for every method.
+- Status lights in the settings tab; the 45° box now also controls DeepNest.
+- "Unificato" was missing from the guided window.
+
+### Pair interlock for DeepNest
+
+- Optional "Incastro a coppie" (off by default): two equal parts without holes are placed as one.
+
+### Unified engine
+
+- New algorithm "Unificato — sagoma reale": head-to-tail / nested pairs, holes first, fill direction,
+  several attempts in memory, best one applied. The other algorithms are unchanged.
+
+### Separate outlines
+
+- DXF import: each separate outline becomes its own part; open lines outside every outline are reported.
+- The panel timer stops while the panel is hidden.
+
+### Fill-hole fix
+
+- DeepNest: the fill-hole pass works on the real shapes (no more overlaps or parts past the sheet edge)
+  and takes parts from the top, so what stays behind is one block.
+- A sheet with overlapping parts or parts outside it can be neither exported nor confirmed as cut.
+
+### Cutting and stock
+
+- Parts list shows the part name instead of its internal identity key.
+- Nesting no longer overwrites the `Quantity` property.
+- "Conferma Taglio": choose any sheets within stock, one DXF each, all or nothing.
+- Exported sheets and their parts stay visible in light grey; new summary table and "Nuovo Nest" button.
+- A DXF writer that skips a contour now reports a failure; quantity 0 can be raised again.
+- "Aggiungi al Nest" applies the per-part gap.
+- Cut confirmation can export SVG; it suggests file names that do not overwrite existing ones.
+- Toolbar exports renamed to "Salva copia DXF/SVG"; the chosen folder is saved at once.
+- The stock analysis is recalculated when the stock changes.
+
+## 1.1.0 - 2026-12-26
+
+- Stock list moved to the FreeCAD user data folder, shipped empty, saved atomically.
+- Fixed DXF export of rotated parts; removed the circle detection of the post-processor.
+- Parts are identified by a property, not by their name; mirrored parts are no longer grouped.
+- Overlap check after nesting.
+- DXF import: bulges, old polylines, blocks and units; skipped entities are reported.
+- Undo for user actions; "Svuota Parti" asks for confirmation.
+- Removed the importDXF fallback; Qt is imported through FreeCAD’s PySide shim.
+- Added tests (`tests/run_tests.py`); removed stale documents.
+- Fixed Statistics, the Run button, quantity 0; command names are prefixed; unused modules removed.
+
 ## 1.0.3 - 2026-12-25
 
 - Removed all remaining `sys.path` modifications.

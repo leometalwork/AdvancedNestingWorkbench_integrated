@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Eric Leonardo Riccio
+from AdvancedNesting.Core.Undo import undoable
 import FreeCAD
 import FreeCADGui as Gui
 from FreeCAD import Vector, Placement
@@ -84,6 +85,7 @@ class CreateSheetCommand:
             'ToolTip':  'Crea il foglio di taglio 2D'
         }
 
+    @undoable("Foglio")
     def Activated(self):
         doc = FreeCAD.ActiveDocument or FreeCAD.newDocument("Nesting")
 
@@ -301,6 +303,7 @@ class EditSheetCommand:
         return {'Pixmap': '', 'MenuText': 'Modifica Foglio',
                 'ToolTip': 'Modifica i parametri del foglio'}
 
+    @undoable("Foglio")
     def Activated(self):
         doc = FreeCAD.ActiveDocument
         if not doc:
@@ -326,6 +329,7 @@ class DeleteSheetCommand:
         return {'Pixmap': '', 'MenuText': 'Elimina Foglio',
                 'ToolTip': 'Rimuovi il foglio corrente'}
 
+    @undoable("Foglio")
     def Activated(self):
         doc = FreeCAD.ActiveDocument
         if not doc:
@@ -375,10 +379,10 @@ class ListSheetsCommand:
         return FreeCAD.ActiveDocument is not None
 
 
-Gui.addCommand('Sheet_Create', CreateSheetCommand())
-Gui.addCommand('Sheet_Edit',   EditSheetCommand())
-Gui.addCommand('Sheet_Delete', DeleteSheetCommand())
-Gui.addCommand('Sheet_List',   ListSheetsCommand())
+Gui.addCommand('AdvancedNesting_Sheet_Create', CreateSheetCommand())
+Gui.addCommand('AdvancedNesting_Sheet_Edit',   EditSheetCommand())
+Gui.addCommand('AdvancedNesting_Sheet_Delete', DeleteSheetCommand())
+Gui.addCommand('AdvancedNesting_Sheet_List',   ListSheetsCommand())
 
 
 class GridConfigCommand:
@@ -396,6 +400,7 @@ class GridConfigCommand:
             )
         }
 
+    @undoable("Foglio")
     def Activated(self):
         import sys, os
         _here = os.path.dirname(os.path.abspath(__file__))
@@ -522,4 +527,4 @@ class GridConfigCommand:
         return True
 
 
-Gui.addCommand('Sheet_GridConfig', GridConfigCommand())
+Gui.addCommand('AdvancedNesting_Sheet_GridConfig', GridConfigCommand())

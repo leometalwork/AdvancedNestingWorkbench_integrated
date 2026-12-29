@@ -195,8 +195,8 @@ def scegli_foglio(remaining, stock, sheets, plan, first_size, border, gap,
         return out(min(avail, key=lambda v: (area(v), v["tipo"] != "sfridio")),
                    "il più piccolo che ospita il pezzo")
 
-    if stock and modo == AUTO:
-        return None   # scorte finite: non si usano fogli che non ci sono
+    # Scorte finite: il nesting va completato lo stesso. Il foglio risulta
+    # "non in magazzino" e si decide alla Conferma Taglio se tagliarlo.
     catalog = [v for v in stock if v["tipo"] != "sfridio" and fits(v)]
     if catalog:
         v = max(catalog, key=area)
@@ -236,7 +236,7 @@ def scegli_primo_foglio(parts, stock, border, gap, modo):
     return out(v, "il più piccolo che ospita il pezzo maggiore")
 
 
-def componi_fogli(part_ids, aree, ingombri, stock, border, nest):
+def componi_fogli(part_ids, aree, ingombri, stock, border, nest, riserva=None):
     """
     Riempie un foglio alla volta quando il magazzino ha più misure.
     Si usa il foglio più grande e, per l'ultimo, il più piccolo che contiene
@@ -250,13 +250,23 @@ def componi_fogli(part_ids, aree, ingombri, stock, border, nest):
     def tutti_dentro(res):
         return all(p['sheet'] == 0 for p in res)
 
+    # fogli da procurare: le lamiere a catalogo, poi il foglio impostato
+    catalogo = [v for v in stock if v['tipo'] != 'sfridio' and not v.get('contorno')]
+    if riserva:
+        catalogo.append({'id': '', 'tipo': 'lamiera', 'quantita': 0,
+                         'larghezza': riserva[0], 'altezza': riserva[1]})
+
     while restano:
         liberi = [v for v in stock if v['quantita'] - usati.get(v['id'], 0) > 0]
-        if not liberi:
-            break
         grande = max(restano, key=lambda i: aree[i])
-        adatti = [v for v in liberi
-                  if entra(ingombri[grande], v['larghezza'], v['altezza'], border)] or liberi
+
+        def ci_sta(v):
+            return entra(ingombri[grande], v['larghezza'], v['altezza'], border)
+
+        adatti = ([v for v in liberi if ci_sta(v)]
+                  or [v for v in catalogo if ci_sta(v)] or liberi or catalogo)
+        if not adatti:
+            break
         voce = max(adatti, key=area_voce)
         res = nest(voce['larghezza'], voce['altezza'], restano)
 

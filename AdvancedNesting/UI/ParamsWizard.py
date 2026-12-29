@@ -59,7 +59,7 @@ class ParamsWizardDialog(QDialog):
         g1.addWidget(self.sh, 1, 1)
         g1.addWidget(QLabel("Orientamento foglio:"), 2, 0)
         self.sheet_orient = QComboBox()
-        self.sheet_orient.addItems(["Landscape — orizzontale", "Portrait — verticale"])
+        self.sheet_orient.addItems(["Landscape — orizzontale", "Portrait — verticale", "Automatico — come il foglio"])
         initial_or = initial.get("sheet_orient", 0)
         self.sheet_orient.setCurrentIndex(int(initial_or))
         g1.addWidget(self.sheet_orient, 2, 1)
@@ -108,7 +108,9 @@ class ParamsWizardDialog(QDialog):
         g4 = QGridLayout(p4)
         g4.addWidget(QLabel("Metodo:"), 0, 0)
         self.algo = QComboBox()
-        self.algo.addItems(["Bottom to Left", "DeepNest (NFP + genetico)"])
+        self.algo.addItems(["Bottom to Left", "DeepNest veloce (NFP + genetico)",
+                            "DeepNest intensivo (archi in fila)",
+                            "Unificato — sagoma reale (nuovo)"])
         self.algo.setCurrentIndex(int(initial.get('algo_idx', 0)))
         g4.addWidget(self.algo, 0, 1)
         g4.addWidget(QLabel("Direzione scansione:"), 1, 0)
@@ -119,6 +121,17 @@ class ParamsWizardDialog(QDialog):
         self.chk_diag_rot = QCheckBox("Rotazioni 45°/135° (forme concave)")
         self.chk_diag_rot.setChecked(bool(initial.get('diag_rot', False)))
         g4.addWidget(self.chk_diag_rot, 2, 0, 1, 2)
+        self.chk_coppie = QCheckBox("Interlock attivo (incastro a coppie)")
+        self.chk_coppie.setChecked(bool(initial.get('interlock', True)))
+        g4.addWidget(self.chk_coppie, 3, 0, 1, 2)
+        g4.addWidget(QLabel("Orientamento coppie:"), 4, 0)
+        self.verso = QComboBox()
+        self.verso.addItems(["Automatico", "0°", "45°", "90°"])
+        self.verso.setCurrentIndex(int(initial.get('verso', 0)))
+        self.verso.setToolTip("Vale per Unificato e DeepNest, non per Bottom to Left.")
+        g4.addWidget(self.verso, 4, 1)
+        self.verso.setEnabled(self.chk_coppie.isChecked())
+        self.chk_coppie.toggled.connect(self.verso.setEnabled)
         self.stack.addWidget(p4)
 
         self._pages = [p1, p2, p3, p4]
@@ -182,6 +195,8 @@ class ParamsWizardDialog(QDialog):
             'algo_idx': self.algo.currentIndex(),
             'scan_idx': self.scan_dir.currentIndex(),
             'diag_rot': self.chk_diag_rot.isChecked(),
+            'interlock': self.chk_coppie.isChecked(),
+            'verso': self.verso.currentIndex(),
         }
         self.accept()
 
@@ -213,6 +228,8 @@ def open_params_wizard(panel):
         'algo_idx': getattr(panel, 'algo', None) and panel.algo.currentIndex(),
         'scan_idx': getattr(panel, 'scan_dir', None) and panel.scan_dir.currentIndex(),
         'diag_rot': getattr(panel, 'chk_diag_rot', None) and panel.chk_diag_rot.isChecked(),
+        'interlock': panel.chk_coppie.isChecked(),
+        'verso': panel.cmb_verso.currentIndex(),
     }
     dlg = ParamsWizardDialog(panel, initial=initial)
     if dlg.exec_() != QDialog.Accepted or dlg.result_values is None:
@@ -228,6 +245,8 @@ def open_params_wizard(panel):
         panel.algo.setCurrentIndex(v['algo_idx'])
         panel.scan_dir.setCurrentIndex(v['scan_idx'])
         panel.chk_diag_rot.setChecked(v['diag_rot'])
+        panel.chk_coppie.setChecked(v['interlock'])
+        panel.cmb_verso.setCurrentIndex(v['verso'])
     except Exception as e:
         FreeCAD.Console.PrintWarning(f"[ParamsWizard] applicazione valori: {e}\n")
     return v

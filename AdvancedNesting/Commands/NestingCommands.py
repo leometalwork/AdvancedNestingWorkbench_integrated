@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Eric Leonardo Riccio
+from AdvancedNesting.Core.Undo import undoable
 import FreeCAD
 import FreeCADGui as Gui
 from AdvancedNesting.Commands.NestingEngine import NestingEngine
@@ -59,32 +60,20 @@ def _get_engine_params():
 def _get_sheet_and_parts(doc):
     sheets = [o for o in doc.Objects
               if hasattr(o, 'SheetType') and o.SheetType == "CuttingSheet"]
-    parts  = [o for o in doc.Objects if hasattr(o, 'PartType')]
+    from AdvancedNesting.Core.PartIdentity import active_parts
+    parts  = active_parts(doc)
     return sheets, parts
 
 
+@undoable("Nesting")
 def _run(doc, algo_idx, margin, population, generations, allow_rotation, border_margin=2.0, gap_between=2.0, scan_direction='horizontal'):
     """Esegue il nesting e aggiorna il pannello."""
 
     # Reset completo del nesting precedente:
     # 1. Rimuove copie (_q*, _inst, _copy_)
     # 2. Rimette le originali in griglia (Placement reset)
-    from FreeCAD import Placement, Vector, Rotation
-    da_rimuovere = [o for o in doc.Objects
-                    if hasattr(o, 'PartType') and
-                    ('_q' in o.Name or '_inst' in o.Name or '_copy_' in o.Name)]
-    for o in da_rimuovere:
-        try:
-            doc.removeObject(o.Name)
-        except Exception:
-            pass
-    parts_orig = [o for o in doc.Objects if hasattr(o, 'PartType')]
-    for i, part in enumerate(parts_orig):
-        col = i % 5
-        row = i // 5
-        part.Placement = Placement(Vector(col * 120, row * 120, 0), Rotation(0, 0, 0))
-    if da_rimuovere or parts_orig:
-        doc.recompute()
+    from AdvancedNesting.Core.PartIdentity import reset_layout
+    reset_layout(doc)
 
     sheets, parts = _get_sheet_and_parts(doc)
 
@@ -291,6 +280,8 @@ def _run(doc, algo_idx, margin, population, generations, allow_rotation, border_
             engine.pack_deepnest()
 
         doc.recompute()
+        from AdvancedNesting.Core.PartIdentity import report_overlaps
+        report_overlaps(doc)
         Gui.SendMsgToActiveView("ViewFit")
 
         if dlg:
@@ -341,7 +332,7 @@ class AutoNestCommand:
             return
         FreeCAD.Console.PrintMessage("\n=== NESTING AUTOMATICO ===\n")
         margin, pop, gen, _, allow_rot, border, gap, scan_dir = _get_engine_params()
-        _run(doc, 0, margin, pop, gen, allow_rot, border, gap, scan_dir)
+        _run(doc, 1, margin, pop, gen, allow_rot, border, gap, scan_dir)
 
     def IsActive(self):
         return FreeCAD.ActiveDocument is not None
@@ -386,6 +377,7 @@ class PreviewNestCommand:
         return {'Pixmap': '', 'MenuText': 'Anteprima Nesting',
                 'ToolTip': 'Colora le parti per distinguerle'}
 
+    @undoable("Colora pezzi")
     def Activated(self):
         doc = FreeCAD.ActiveDocument
         if not doc:
@@ -408,34 +400,17 @@ class PreviewNestCommand:
 class ClearNestCommand:
     def GetResources(self):
         return {'Pixmap': '', 'MenuText': 'Annulla Nesting',
-                'ToolTip': 'Ripristina posizioni originali'}
+                'ToolTip': 'Rimuove le copie e riordina i pezzi in griglia'}
 
+    @undoable("Ripristina pezzi")
     def Activated(self):
         doc = FreeCAD.ActiveDocument
         if not doc:
             return
 
-        # FIX BUG #4: rimuove sia '_copy_' (vecchio tag) sia '_inst' (PartExpander tag)
-        # In precedenza solo '_copy_' veniva rimosso → istanze PartExpander rimaste
-        # nel documento venivano incluse nel nesting successivo come pezzi duplicati.
-        da_rimuovere = [o for o in doc.Objects
-                        if hasattr(o, 'PartType') and
-                        ('_copy_' in o.Name or '_inst' in o.Name)]
-        for o in da_rimuovere:
-            doc.removeObject(o.Name)
-
-        # Riposiziona le parti originali in griglia
-        parts = [o for o in doc.Objects if hasattr(o, 'PartType')]
-        for i, part in enumerate(parts):
-            col = i % 5
-            row = i // 5
-            part.Placement = Placement(
-                Vector(col * 120, row * 120, 0),
-                Rotation(0, 0, 0)
-            )
-
-        doc.recompute()
-        FreeCAD.Console.PrintMessage(f"✓ Reset: {len(parts)} parti, {len(da_rimuovere)} copie rimosse\n")
+        from AdvancedNesting.Core.PartIdentity import reset_layout
+        n = reset_layout(doc)
+        FreeCAD.Console.PrintMessage(f"✓ Reset: {n} parti disposte in griglia\n")
 
         panel = _get_panel()
         if panel:
@@ -476,11 +451,11 @@ class StatisticsCommand:
 from FreeCAD import Placement, Vector, Rotation
 
 # Registra i comandi
-Gui.addCommand('Nesting_Auto',           AutoNestCommand())
-Gui.addCommand('Nesting_AutoOptimized',  AutoNestOptimizedCommand())
-Gui.addCommand('Nesting_Genetic',        GeneticNestCommand())
-Gui.addCommand('Nesting_Preview',        PreviewNestCommand())
-Gui.addCommand('Nesting_Clear',          ClearNestCommand())
-Gui.addCommand('Nesting_Statistics',     StatisticsCommand())
+Gui.addCommand('AdvancedNesting_Nesting_Auto',           AutoNestCommand())
+Gui.addCommand('AdvancedNesting_Nesting_AutoOptimized',  AutoNestOptimizedCommand())
+Gui.addCommand('AdvancedNesting_Nesting_Genetic',        GeneticNestCommand())
+Gui.addCommand('AdvancedNesting_Nesting_Preview',        PreviewNestCommand())
+Gui.addCommand('AdvancedNesting_Nesting_Clear',          ClearNestCommand())
+Gui.addCommand('AdvancedNesting_Nesting_Statistics',     StatisticsCommand())
 
 

@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="UTF-8" standalone="no" ?>
 <package format="1" xmlns="https://wiki.freecad.org/Package_Metadata">
   <name>Advanced Nesting Workbench</name>
-  <description>2D nesting of DXF parts on sheets: Bottom-Left Fill and DeepNest-style (No-Fit-Polygon + genetic algorithm) methods, cavity filling, DXF/SVG/HTML export.</description>
-  <version>1.0.3</version>
-  <date>2026-12-25</date>
+  <description>2D nesting of DXF parts on sheets: Bottom-Left Fill and DeepNest-style (No-Fit-Polygon + genetic algorithm) methods, cavity filling, DXF/SVG/HTML export. Interface in Italian only.</description>
+  <version>1.2.0</version>
+  <date>2026-12-29</date>
   <maintainer email="leo.metalwork@gmail.com">leometalwork</maintainer>
   <license file="LICENSE">MIT</license>
   <url type="repository" branch="main">https://github.com/leometalwork/AdvancedNestingWorkbench_integrated</url>
   <url type="bugtracker">https://github.com/leometalwork/AdvancedNestingWorkbench_integrated/issues</url>
-  <url type="readme">https://github.com/leometalwork/AdvancedNestingWorkbench_integrated/blob/main/README.md</url>
+  <url type="readme">https://github.com/leometalwork/AdvancedNestingWorkbench_integrated/raw/main/README.md</url>
   <icon>resources/AdvancedNesting.svg</icon>
   <freecadmin>1.1.0</freecadmin>
 

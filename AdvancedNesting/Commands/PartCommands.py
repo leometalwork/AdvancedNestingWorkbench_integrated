@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Eric Leonardo Riccio
+from AdvancedNesting.Core.Undo import undoable
 import FreeCAD
 import FreeCADGui as Gui
 import json
@@ -167,7 +168,20 @@ def _weld_edge_endpoints(edges, tol=None):
     return new_edges
 
 
-def _import_dxf_direct(dxf_path):
+from AdvancedNesting.Core.PartIdentity import share_identity
+import_notes = []   # riepilogo mostrato a fine importazione
+
+
+piece_count = {}    # file -> numero di contorni esterni separati
+
+
+def _inside(face, shape):
+    """True se tutti i punti di `shape` stanno nella faccia (bordo compreso)."""
+    return all(face.isInside(p, 0.1, True)
+               for e in shape.Edges for p in e.discretize(9))
+
+
+def _import_dxf_direct(dxf_path, piece=0):
     """
     Legge un file DXF con ezdxf e costruisce un Part.Compound con TUTTE
     le entità geometriche (LINE, CIRCLE, ARC, LWPOLYLINE, POLYLINE, SPLINE, ELLIPSE).
@@ -188,18 +202,35 @@ def _import_dxf_direct(dxf_path):
     msp = dxf_doc.modelspace()
     edges = []
     skipped = []
+    failed = []
 
-    for ent in msp:
-        layer_lo = ent.dxf.layer.lower()
+    def _entities(source):
+        # Blocchi e polilinee diventano le loro linee e archi (bulge compresi)
+        for item in source:
+            kind = item.dxftype()
+            if item.dxf.layer.lower() in _ANNOTATION_LAYERS:
+                skipped.append(f"{kind} (layer {item.dxf.layer})")
+            elif kind in ('INSERT', 'LWPOLYLINE', 'POLYLINE'):
+                try:
+                    yield from _entities(item.virtual_entities())
+                except Exception as err:
+                    failed.append(f"{kind}: {err}")
+            else:
+                yield item
 
-        # Salta layer di annotazione
-        if any(pat in layer_lo for pat in _ANNOTATION_LAYERS):
-            skipped.append(ent.dxftype())
-            continue
-
+    for ent in _entities(msp):
         etype = ent.dxftype()
         try:
-            if etype == 'LINE':
+            if etype in ('CIRCLE', 'ARC') and ent.dxf.extrusion.z < 0:
+                # Entità specchiate: coordinate OCS, converti in punti WCS
+                from ezdxf.path import make_path
+                pts = list(make_path(ent).flattening(0.05))
+                for a, b in zip(pts, pts[1:]):
+                    p1, p2 = Vector(a.x, a.y, 0), Vector(b.x, b.y, 0)
+                    if p1.distanceToPoint(p2) > 1e-6:
+                        edges.append(Part.makeLine(p1, p2))
+
+            elif etype == 'LINE':
                 s = ent.dxf.start
                 e = ent.dxf.end
                 p1 = Vector(s.x, s.y, 0)
@@ -242,20 +273,6 @@ def _import_dxf_direct(dxf_path):
                             Vector(0, 0, 1), a1_norm, a2_norm
                         ))
 
-            elif etype in ('LWPOLYLINE', 'POLYLINE'):
-                pts = list(ent.get_points('xy'))
-                is_closed = ent.is_closed if hasattr(ent, 'is_closed') else False
-                for k in range(len(pts) - 1):
-                    p1 = Vector(pts[k][0],   pts[k][1],   0)
-                    p2 = Vector(pts[k+1][0], pts[k+1][1], 0)
-                    if p1.distanceToPoint(p2) > 1e-6:
-                        edges.append(Part.makeLine(p1, p2))
-                if is_closed and len(pts) >= 2:
-                    p1 = Vector(pts[-1][0], pts[-1][1], 0)
-                    p2 = Vector(pts[0][0],  pts[0][1],  0)
-                    if p1.distanceToPoint(p2) > 1e-6:
-                        edges.append(Part.makeLine(p1, p2))
-
             elif etype == 'SPLINE':
                 # Approssima la spline con segmenti
                 try:
@@ -287,18 +304,26 @@ def _import_dxf_direct(dxf_path):
                     FreeCAD.Console.PrintWarning(
                         f"  [dxf-direct] ELLIPSE non importata: {_el}\n")
 
-            # Ignora DIMENSION, TEXT, MTEXT, HATCH, INSERT (blocchi) ecc.
+            else:
+                skipped.append(etype)
 
         except Exception as _ee:
-            FreeCAD.Console.PrintWarning(
-                f"  [dxf-direct] Entità {etype} non importata: {_ee}\n"
-            )
+            failed.append(f"{etype}: {_ee}")
 
+    # Unità del disegno -> millimetri
+    insunits = dxf_doc.header.get('$INSUNITS', 0)
+    if insunits and insunits != 4:
+        from ezdxf import units
+        factor = units.conversion_factor(insunits, 4)
+        edges = [e.scaled(factor, Vector(0, 0, 0)) for e in edges]
+
+    notes = []
+    if not insunits:
+        notes.append("il file non dichiara le unità: interpretate come millimetri")
     if skipped:
-        FreeCAD.Console.PrintMessage(
-            f"  [dxf-direct] Saltati {len(skipped)} enti annotazione "
-            f"({', '.join(set(skipped))})\n"
-        )
+        notes.append("non importati: " + ", ".join(
+            f"{n} x{skipped.count(n)}" for n in sorted(set(skipped))))
+    notes.extend("errore su " + f for f in failed)
 
     if not edges:
         return None, "Nessuna entità geometrica trovata nel DXF"
@@ -343,12 +368,41 @@ def _import_dxf_direct(dxf_path):
 
     if built_faces:
         built_faces.sort(key=lambda f: f.Area, reverse=True)
-        outer = built_faces[0]
-        for hole in built_faces[1:]:
-            try:
+        # Ogni contorno esterno separato è un pezzo a sé: un pezzo "sparso"
+        # verrebbe posato guardando solo il contorno più grande.
+        mains = []          # [(faccia piena, [contorni interni])]
+        for face in built_faces:
+            for full, inner in mains:
+                if _inside(full, face):
+                    inner.append(face)
+                    break
+            else:
+                mains.append((face, []))
+        piece_count[dxf_path] = len(mains)
+        if len(mains) > 1:
+            notes.append(f"{len(mains)} sagome separate nel file: ognuna è un pezzo a sé")
+        piece = min(piece, len(mains) - 1)
+        outer, separate = mains[piece][0], []
+        for hole in mains[piece][1]:
+            if outer.common(hole).Area > 0.5 * hole.Area:
                 outer = outer.cut(hole)
+            else:                       # isola dentro un foro
+                separate.extend(hole.OuterWire.Edges)
+        # Linee aperte: restano col pezzo che le contiene
+        outside = 0
+        for chain in chains:
+            try:
+                wire = Part.Wire(chain)
+                if wire.isClosed():
+                    continue
             except Exception:
-                pass
+                wire = Part.makeCompound(chain)
+            if _inside(mains[piece][0], wire):
+                separate.extend(chain)
+            elif not any(_inside(full, wire) for full, _ in mains):
+                outside += len(chain)
+        if outside:
+            notes.append(f"{outside} linee aperte fuori da ogni contorno NON importate")
         # PERF FIX (diagnosi v15.8): alcuni DXF (tipicamente esportati da
         # simulazioni di piega/unfold) descrivono un contorno con centinaia
         # di segmenti minuscoli collineari invece di poche linee/archi puliti
@@ -377,7 +431,7 @@ def _import_dxf_direct(dxf_path):
         # edge originali disponibili (outer.Edges) MA ora .Faces non è vuoto,
         # quindi detect_pair_candidate/_outer_face funzionano.
         if outer.Faces:
-            compound = Part.makeCompound([outer])
+            compound = Part.makeCompound([outer] + separate)
         else:
             compound = Part.makeCompound(edges)
         FreeCAD.Console.PrintMessage(
@@ -443,141 +497,14 @@ def _import_dxf_direct(dxf_path):
     except Exception as _ne:
         FreeCAD.Console.PrintWarning(f"  [dxf-direct] Normalizzazione fallita: {_ne}\n")
 
+    for note in (notes if piece == 0 else []):
+        FreeCAD.Console.PrintWarning(f"  [dxf-direct] {os.path.basename(dxf_path)}: {note}\n")
+        import_notes.append(f"{os.path.basename(dxf_path)}: {note}")
+
     FreeCAD.Console.PrintMessage(
         f"  [dxf-direct] Importate {len(edges)} entità geometriche\n"
     )
     return compound, len(edges)
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-#  FILTRO LAYER DXF — scarta layer di annotazione, tieni solo geometria utile
-# ─────────────────────────────────────────────────────────────────────────────
-# Pattern di layer da IGNORARE sempre (case-insensitive, match parziale)
-_LAYER_IGNORE_PATTERNS = [
-    'bend_label', 'bendlabel', 'label', 'dimension', 'dim',
-    'hatch', 'text', 'mtext', 'annotation', 'note', 'info',
-    'centerline', 'center_line', 'asse', 'quotatura', 'quota',
-    'construction', 'costruzione', 'defpoints',
-]
-
-def _classify_dxf_objects(doc, new_names):
-    """
-    Classifica gli oggetti importati da un DXF in:
-      - shapes_to_keep : Shape da includere nel compound (geometria utile)
-      - to_remove      : nomi da rimuovere dal documento
-
-    Logica:
-      1. Raccoglie tutte le shape con la loro BBox
-      2. Calcola la BBox più grande (= contorno reale del pezzo)
-      3. Scarta layer con nome di annotazione
-      4. Scarta layer la cui BBox è < 10% di quella del layer più grande
-         su ENTRAMBI gli assi (striscia sottile = etichetta)
-    """
-    import math
-
-    # Raccogli info per ogni oggetto
-    obj_info = []  # (nome, obj, shape, bbox, layer_label)
-    for nome in new_names:
-        obj = doc.getObject(nome)
-        if obj is None:
-            continue
-        if not hasattr(obj, 'Shape') or not obj.Shape:
-            continue
-        s = obj.Shape
-        if not (s.Edges or s.Faces or s.Wires):
-            continue
-        bb = s.BoundBox
-        w = bb.XLength; h = bb.YLength
-        if w < 0.1 and h < 0.1:
-            continue
-        # Il layer è spesso nel Label dell'oggetto (FreeCAD importa DXF con Label=LayerName)
-        layer = getattr(obj, 'Label', nome)
-        obj_info.append({'nome': nome, 'obj': obj, 'shape': s,
-                         'w': w, 'h': h, 'layer': layer})
-
-    if not obj_info:
-        return [], list(new_names)
-
-    # BBox massima (area) tra tutti gli oggetti
-    max_area = max(o['w'] * o['h'] for o in obj_info)
-    max_w    = max(o['w'] for o in obj_info)
-    max_h    = max(o['h'] for o in obj_info)
-
-    shapes_to_keep = []
-    to_remove = []
-
-    for o in obj_info:
-        layer_lo = o['layer'].lower()
-        nome     = o['nome']
-
-        # Regola 1: nome layer contiene pattern di annotazione
-        layer_name = o["layer"]
-        if any(pat in layer_lo for pat in _LAYER_IGNORE_PATTERNS):
-            FreeCAD.Console.PrintMessage(
-                f"  [layer-filter] scartato {layer_name!r} (nome annotazione)\n"
-            )
-            to_remove.append(nome)
-            continue
-
-        # Regola 2: striscia sottile su ENTRAMBI gli assi = annotazione lineare.
-        # FIX: era (w < soglia OR h < soglia) — sbagliato perché una LINE diritta
-        # ha legittimamente una dimensione ≈ 0 (es. linea orizzontale: h≈0).
-        # La condizione corretta è AND: solo se è sottile su ENTRAMBE le dimensioni
-        # (rispetto al massimo globale) l'oggetto è un'annotazione da scartare.
-        # Esenzione aggiuntiva: oggetti con un solo edge non vengono mai scartati
-        # da questa regola (sono sicuramente geometria, non etichette composte).
-        thin_threshold = 0.05  # 5% della dimensione massima sull'asse
-        n_edges = len(o["shape"].Edges)
-        is_single_edge = (n_edges == 1)
-        if (not is_single_edge and
-                o["w"] < max_w * thin_threshold and
-                o["h"] < max_h * thin_threshold):
-            FreeCAD.Console.PrintMessage(
-                f"  [layer-filter] scartato {layer_name!r} "
-                f"(striscia {o['w']:.1f}\u00d7{o['h']:.1f} mm)\n"
-            )
-            to_remove.append(nome)
-            continue
-
-        # Regola 3: frammento trascurabile per area.
-        # FIX: la soglia 2% era troppo alta e scartava fori/cerchi legittimi.
-        # Es: foro r=5mm → bbox 10×10=100mm², contorno 160×160=25600mm² → 0.4% < 2% → SCARTATO.
-        # Soluzione: soglia abbassata a 0.1% E protezione con dimensione minima assoluta:
-        # qualunque oggetto con w≥3mm E h≥3mm viene sempre conservato come geometria.
-        area = o["w"] * o["h"]
-        MIN_DIM_ABS = 3.0   # mm: se entrambe le dim ≥ 3mm non è mai un frammento
-        is_real_geom = (o["w"] >= MIN_DIM_ABS and o["h"] >= MIN_DIM_ABS)
-        if not is_real_geom and max_area > 0 and area < max_area * 0.001:
-            FreeCAD.Console.PrintMessage(
-                f"  [layer-filter] scartato {layer_name!r} "
-                f"(area {area:.0f} mm\u00b2 < 0.1% del max)\n"
-            )
-            to_remove.append(nome)
-            continue
-
-        # OK: geometria utile
-        shapes_to_keep.append(o["shape"])
-        to_remove.append(nome)  # rimosso dal doc comunque (verra' ricreato come compound)
-        FreeCAD.Console.PrintMessage(
-            f"  [layer-filter] tenuto  {layer_name!r} "
-            f"({o['w']:.1f}\u00d7{o['h']:.1f} mm, {len(o['shape'].Edges)} edges)\n"
-        )
-
-    return shapes_to_keep, to_remove
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-#  HELPER: unisce tutte le shape in un unico Part::Feature
-# ─────────────────────────────────────────────────────────────────────────────
-def _merge_shapes_into_part(doc, shapes, part_name):
-    """
-    Unisce una lista di Shape in un compound e crea un Part::Feature
-    con nome part_name. Ritorna l'oggetto creato.
-    """
-    compound = Part.makeCompound(shapes)
-    obj = doc.addObject("Part::Feature", part_name)
-    obj.Shape = compound
-    return obj
 
 
 def _tag_as_part(obj, part_type, source_file=""):
@@ -839,6 +766,7 @@ class ImportDXFCommand:
             'ToolTip':  'Importa DXF — singolo, selezione multipla o directory intera'
         }
 
+    @undoable("Importa DXF")
     def Activated(self, quantity=1):
         """
         Mostra un dialogo con tre modalità:
@@ -944,6 +872,9 @@ class ImportDXFCommand:
             return
 
         qty_per_file = chosen_qty[0]
+        import_notes.clear()
+        from AdvancedNesting.qt_compat import QtWidgets
+        QMessageBox = QtWidgets.QMessageBox
 
         # ── Importa ogni file ────────────────────────────────────────────────
         doc = FreeCAD.ActiveDocument or FreeCAD.newDocument("Nesting")
@@ -988,68 +919,26 @@ class ImportDXFCommand:
                 _cached_compound = None
                 _cached_analysis = None
 
-                for i in range(qty_per_file):
+                primo = None
+                jobs = [(0, i) for i in range(qty_per_file)]
+                for piece, i in jobs:
+                    if i == 0:
+                        _cached_compound = _cached_analysis = primo = None
                     FreeCAD.Console.PrintMessage(
                         f"  [{i+1}/{qty_per_file}] Import diretto ezdxf...\n")
 
                     if _cached_compound is not None:
                         compound, info = _cached_compound.copy(), 0
                     else:
-                        compound, info = _import_dxf_direct(dxf_file)
+                        compound, info = _import_dxf_direct(dxf_file, piece)
+                        if piece == 0 and i == 0 and compound is not None:
+                            jobs += [(p, j) for p in range(1, piece_count.get(dxf_file, 1))
+                                     for j in range(qty_per_file)]
 
                     if compound is None:
-                        FreeCAD.Console.PrintWarning(
-                            f"  Import diretto fallito ({info}), provo importDXF...\n")
-                        try:
-                            import importDXF
-                            nomi_prima = set(o.Name for o in doc.Objects)
-                            _p  = FreeCAD.ParamGet(
-                                "User parameter:BaseApp/Preferences/Mod/Draft")
-                            _pd = FreeCAD.ParamGet(
-                                "User parameter:BaseApp/Preferences/Mod/Draft/DXF")
-                            _orig   = {"dxfUseDraftVisGroups":
-                                           _p.GetBool("dxfUseDraftVisGroups", True),
-                                       "dxfCreateDraft":
-                                           _p.GetBool("dxfCreateDraft", True)}
-                            _orig_pd = {"groupLayers":
-                                            _pd.GetBool("groupLayers", True),
-                                        "importAnnotations":
-                                            _pd.GetBool("importAnnotations", True)}
-                            try:
-                                _p.SetBool("dxfUseDraftVisGroups", False)
-                                _p.SetBool("dxfCreateDraft",       False)
-                                _pd.SetBool("groupLayers",       False)
-                                _pd.SetBool("importAnnotations", False)
-                                importDXF.insert(dxf_file, doc.Name)
-                            finally:
-                                _p.SetBool("dxfUseDraftVisGroups",
-                                           _orig["dxfUseDraftVisGroups"])
-                                _p.SetBool("dxfCreateDraft",
-                                           _orig["dxfCreateDraft"])
-                                _pd.SetBool("groupLayers",
-                                            _orig_pd["groupLayers"])
-                                _pd.SetBool("importAnnotations",
-                                            _orig_pd["importAnnotations"])
-                            doc.recompute()
-                            nomi_dopo  = set(o.Name for o in doc.Objects)
-                            nuovi_nomi = nomi_dopo - nomi_prima
-                            shapes, da_rimuovere = _classify_dxf_objects(
-                                doc, nuovi_nomi)
-                            for nome in nuovi_nomi:
-                                if nome not in da_rimuovere:
-                                    da_rimuovere.append(nome)
-                            for nome in da_rimuovere:
-                                try: doc.removeObject(nome)
-                                except Exception: pass
-                            if not shapes:
-                                FreeCAD.Console.PrintError(
-                                    f"  [copia {i+1}] Nessuna geometria utile\n")
-                                continue
-                            compound = Part.makeCompound(shapes)
-                        except Exception as _fe:
-                            FreeCAD.Console.PrintError(
-                                f"  Fallback importDXF fallito: {_fe}\n")
-                            continue
+                        FreeCAD.Console.PrintError(f"  Importazione fallita: {info}\n")
+                        import_notes.append(f"{os.path.basename(dxf_file)}: non importato ({info})")
+                        break
 
                     if _cached_compound is None:
                         # Prima copia riuscita (via import diretto o
@@ -1065,6 +954,12 @@ class ImportDXFCommand:
                     parte = doc.addObject("Part::Feature", part_name)
                     parte.Shape = compound
                     _tag_as_part(parte, f"DXF_{nome_file}", dxf_file)
+                    if piece:
+                        parte.addProperty("App::PropertyInteger", "DXFPiece", "Nesting", "")
+                        parte.DXFPiece = piece
+                    # Le copie dello stesso file sono lo stesso pezzo
+                    primo = primo or parte
+                    share_identity(primo, parte)
                     parte.ViewObject.ShapeColor = (r, g, b, 1.0)
 
                     # Analisi geometrica
@@ -1144,7 +1039,7 @@ class ImportDXFCommand:
                         f"  ✓ [{i+1}/{qty_per_file}] Parte creata: {part_name}\n")
 
                 FreeCAD.Console.PrintMessage(
-                    f"\n✓ Totale parti create: {len(parti_create)}/{qty_per_file}\n")
+                    f"\n✓ Totale parti create: {len(parti_create)}/{len(jobs)}\n")
                 FreeCAD.Console.PrintMessage("="*60 + "\n\n")
 
             except Exception as e:
@@ -1155,6 +1050,10 @@ class ImportDXFCommand:
 
         doc.recompute()
         Gui.SendMsgToActiveView("ViewFit")
+
+        if import_notes:
+            QMessageBox.warning(None, "Importazione DXF: da controllare",
+                                "\n\n".join(dict.fromkeys(import_notes)))
 
         # SUBITO DOPO L'IMPORT: scelta guidata dei fogli dal Magazzino.
         # Usa sfridi prima delle lamiere nuove e salva il piano per il nesting.
@@ -1216,6 +1115,7 @@ class AddPartCommand:
             'ToolTip':  'Crea una parte geometrica per il nesting'
         }
 
+    @undoable("Aggiungi pezzo")
     def Activated(self):
         doc = FreeCAD.ActiveDocument or FreeCAD.newDocument("Nesting")
 
@@ -1267,6 +1167,7 @@ class EditPartCommand:
             'ToolTip':  'Modifica le proprietà di una parte'
         }
 
+    @undoable("Modifica pezzo")
     def Activated(self):
         sel = Gui.Selection.getSelection()
         if not sel or not hasattr(sel[0], 'PartType'):
@@ -1291,6 +1192,7 @@ class DeletePartCommand:
             'ToolTip':  'Rimuovi una parte dal documento'
         }
 
+    @undoable("Elimina pezzo")
     def Activated(self):
         doc = FreeCAD.ActiveDocument
         if not doc:
@@ -1320,6 +1222,7 @@ class RotatePartCommand:
             'ToolTip':  'Ruota la parte di 90° attorno al centro (asse Z)'
         }
 
+    @undoable("Ruota pezzo")
     def Activated(self):
         sel = Gui.Selection.getSelection()
         if not sel:
@@ -1375,8 +1278,8 @@ class RotatePartCommand:
 # ─────────────────────────────────────────────────────────────────────────────
 #  REGISTRA COMANDI
 # ─────────────────────────────────────────────────────────────────────────────
-Gui.addCommand('Part_ImportDXF', ImportDXFCommand())
-Gui.addCommand('Part_Add',       AddPartCommand())
-Gui.addCommand('Part_Edit',      EditPartCommand())
-Gui.addCommand('Part_Delete',    DeletePartCommand())
-Gui.addCommand('Part_Rotate',    RotatePartCommand())
+Gui.addCommand('AdvancedNesting_Part_ImportDXF', ImportDXFCommand())
+Gui.addCommand('AdvancedNesting_Part_Add',       AddPartCommand())
+Gui.addCommand('AdvancedNesting_Part_Edit',      EditPartCommand())
+Gui.addCommand('AdvancedNesting_Part_Delete',    DeletePartCommand())
+Gui.addCommand('AdvancedNesting_Part_Rotate',    RotatePartCommand())
