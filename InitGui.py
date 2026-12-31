@@ -64,9 +64,9 @@ def _anw_check_dependencies():
     import importlib.metadata as _md
     # (pacchetto, cosa succede se manca)
     deps = (
-        ("ezdxf", "direct DXF import/export unavailable (FreeCAD importDXF / OCC writer are used instead)"),
-        ("numpy", "nesting still works but uses slower pure-Python code"),
-        ("shapely", "some geometry features fall back to bounding boxes"),
+        ("ezdxf", "REQUIRED: DXF import and export do not work"),
+        ("numpy", "REQUIRED: DXF and SVG export do not work"),
+        ("shapely", "REQUIRED: DXF and SVG export do not work"),
         ("pyclipper", "the DeepNest method falls back to Bottom-Left Fill"),
     )
     found, missing = [], []

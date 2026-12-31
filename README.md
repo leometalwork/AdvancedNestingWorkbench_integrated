@@ -2,8 +2,8 @@
 
 > **Note:** the user interface is currently available in Italian only.
 
-**Tested:** version 1.2.0 on FreeCAD 26.3.0 RC2 (Snap, Ubuntu Core 24, x86_64, Python 3.12).
-Not yet tested on the FreeCAD 26.3 final release or on Windows.
+**Tested:** version 1.2.3, automated tests on the official FreeCAD 1.1.4 (Python 3.11) and
+26.3 (Python 3.13) AppImages, Linux x86_64, virtual display. Not tested on Windows.
 
 Nesting of 2D parts (DXF import) on sheets: **Bottom-Left Fill** and **DeepNest-style**
 (NFP + genetic algorithm) methods, cavity filling, export to DXF/SVG/HTML report.
@@ -42,14 +42,15 @@ version into a folder that FreeCAD's Python can see. Restart FreeCAD afterwards;
 lists the packages found and what is missing. The workbench never installs packages by itself and
 never modifies `sys.path`.
 
-Without `pyclipper` the *DeepNest* method falls back to *Bottom-Left Fill*; without `ezdxf`
-FreeCAD's built-in DXF import/export is used; `numpy` and `shapely` speed up and improve the geometry.
+`ezdxf`, `numpy` and `shapely` are required: DXF import needs `ezdxf`, and every DXF or SVG
+export needs `shapely` and `numpy` for the final check. `pyclipper` is optional: without it the
+*DeepNest* method falls back to *Bottom-Left Fill*.
 
 ## Installazione (Italiano)
 
 Con l'**Addon Manager** di FreeCAD (consigliato) le dipendenze Python dichiarate in `package.xml`
 vengono installate in automatico. Per l'installazione manuale copia la cartella in `Mod` e installa
-`ezdxf`, `numpy`, `shapely` (e opzionalmente `pyclipper`) nell'ambiente Python di FreeCAD con pip;
+`ezdxf`, `numpy`, `shapely` (obbligatori) e `pyclipper` (opzionale) nell'ambiente Python di FreeCAD con pip;
 il workbench non installa pacchetti da solo e non modifica `sys.path`.
 
 ## Screenshots

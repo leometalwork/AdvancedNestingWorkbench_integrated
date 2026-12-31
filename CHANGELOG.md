@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.3 - 2026-12-30
+
+- The main panel loads again on Python 3.11 (FreeCAD 1.1.x).
+- Micro joints no longer remove open lines from the exported DXF/SVG.
+- New copies take the shape in the document, not a re-read of the DXF.
+- Splines and ellipses are accurate in drawings in inches or metres; failures are reported.
+- "Aggiungi al Nest" can be undone.
+- Toolbar commands have icons.
+- Required packages are stated correctly; gap check uses exact layer names.
+- Removed a test file that could not pass.
+
 ## 1.2.2 - 2026-12-29
 
 - "Conferma Taglio" moved from the Magazzino tab to Impostazioni-Nest, below the progress bar.

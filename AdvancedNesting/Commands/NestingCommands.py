@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Eric Leonardo Riccio
 from AdvancedNesting.Core.Undo import undoable
+import os
 import FreeCAD
 import FreeCADGui as Gui
 from AdvancedNesting.Commands.NestingEngine import NestingEngine
@@ -322,7 +323,7 @@ def _run(doc, algo_idx, margin, population, generations, allow_rotation, border_
 
 class AutoNestCommand:
     def GetResources(self):
-        return {'Pixmap': '', 'MenuText': 'Nesting Automatico',
+        return {'Pixmap': os.path.join(os.path.dirname(__file__), '..', '..', 'resources', 'icons', 'nest.svg'), 'MenuText': 'Nesting Automatico',
                 'ToolTip': 'DeepNest: NFP + algoritmo genetico'}
 
     def Activated(self):
@@ -399,7 +400,7 @@ class PreviewNestCommand:
 
 class ClearNestCommand:
     def GetResources(self):
-        return {'Pixmap': '', 'MenuText': 'Annulla Nesting',
+        return {'Pixmap': os.path.join(os.path.dirname(__file__), '..', '..', 'resources', 'icons', 'clear.svg'), 'MenuText': 'Annulla Nesting',
                 'ToolTip': 'Rimuove le copie e riordina i pezzi in griglia'}
 
     @undoable("Ripristina pezzi")
@@ -428,7 +429,7 @@ class ClearNestCommand:
 
 class StatisticsCommand:
     def GetResources(self):
-        return {'Pixmap': '', 'MenuText': 'Statistiche Nesting',
+        return {'Pixmap': os.path.join(os.path.dirname(__file__), '..', '..', 'resources', 'icons', 'stats.svg'), 'MenuText': 'Statistiche Nesting',
                 'ToolTip': 'Mostra statistiche di utilizzo foglio'}
 
     def Activated(self):

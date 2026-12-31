@@ -41,7 +41,7 @@ def _trova_aperture(msp, tol, ignora_layer):
     """Ritorna (aperture, estremi_rimasti_liberi)."""
     estremi = []                      # (entità, indice 0/1, punto)
     for ent in msp:
-        if any(p in ent.dxf.layer.lower() for p in ignora_layer):
+        if ent.dxf.layer.lower() in ignora_layer:   # nome esatto, come l'import
             continue
         try:
             estremi += [(ent, i, p) for i, p in enumerate(_estremi(ent))]

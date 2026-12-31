@@ -218,13 +218,20 @@ def _import_dxf_direct(dxf_path, piece=0):
             else:
                 yield item
 
+    # Fattore verso i millimetri: serve prima, per approssimare le curve
+    insunits = dxf_doc.header.get('$INSUNITS', 0)
+    factor = 1.0
+    if insunits and insunits != 4:
+        from ezdxf import units
+        factor = units.conversion_factor(insunits, 4)
+
     for ent in _entities(msp):
         etype = ent.dxftype()
         try:
             if etype in ('CIRCLE', 'ARC') and ent.dxf.extrusion.z < 0:
                 # Entità specchiate: coordinate OCS, converti in punti WCS
                 from ezdxf.path import make_path
-                pts = list(make_path(ent).flattening(0.05))
+                pts = list(make_path(ent).flattening(0.05 / factor))
                 for a, b in zip(pts, pts[1:]):
                     p1, p2 = Vector(a.x, a.y, 0), Vector(b.x, b.y, 0)
                     if p1.distanceToPoint(p2) > 1e-6:
@@ -273,36 +280,14 @@ def _import_dxf_direct(dxf_path, piece=0):
                             Vector(0, 0, 1), a1_norm, a2_norm
                         ))
 
-            elif etype == 'SPLINE':
-                # Approssima la spline con segmenti
-                try:
-                    pts = list(ent.flattening(0.1))
-                    for k in range(len(pts) - 1):
-                        p1 = Vector(pts[k][0],   pts[k][1],   0)
-                        p2 = Vector(pts[k+1][0], pts[k+1][1], 0)
-                        if p1.distanceToPoint(p2) > 1e-6:
-                            edges.append(Part.makeLine(p1, p2))
-                except Exception:
-                    pass
-
-            elif etype == 'ELLIPSE':
-                # FIX: l'ELLIPSE non era gestita. Un DXF con la sola ellisse
-                # (es. "ovale.dxf") risultava vuoto per il parser diretto e
-                # ricadeva su importDXF di FreeCAD (percorso piu' lento, senza
-                # la costruzione della Face, e causa di blocchi segnalati).
-                # Si approssima con segmenti (come la SPLINE): flattening()
-                # rispetta anche le ellissi parziali (start/end param).
-                # NB: in ezdxf 0.15 Vec3 non supporta lo slicing: si usano .x/.y.
-                try:
-                    pts = list(ent.flattening(0.1))
-                    for k in range(len(pts) - 1):
-                        p1 = Vector(pts[k].x,   pts[k].y,   0)
-                        p2 = Vector(pts[k+1].x, pts[k+1].y, 0)
-                        if p1.distanceToPoint(p2) > 1e-6:
-                            edges.append(Part.makeLine(p1, p2))
-                except Exception as _el:
-                    FreeCAD.Console.PrintWarning(
-                        f"  [dxf-direct] ELLIPSE non importata: {_el}\n")
+            elif etype in ('SPLINE', 'ELLIPSE'):
+                # Segmenti con 0,1 mm di errore massimo, in unità del disegno.
+                # Un errore finisce in `failed` e viene mostrato.
+                pts = list(ent.flattening(0.1 / factor))
+                for a, b in zip(pts, pts[1:]):
+                    p1, p2 = Vector(a.x, a.y, 0), Vector(b.x, b.y, 0)
+                    if p1.distanceToPoint(p2) > 1e-6 / factor:
+                        edges.append(Part.makeLine(p1, p2))
 
             else:
                 skipped.append(etype)
@@ -311,10 +296,7 @@ def _import_dxf_direct(dxf_path, piece=0):
             failed.append(f"{etype}: {_ee}")
 
     # Unità del disegno -> millimetri
-    insunits = dxf_doc.header.get('$INSUNITS', 0)
-    if insunits and insunits != 4:
-        from ezdxf import units
-        factor = units.conversion_factor(insunits, 4)
+    if factor != 1.0:
         edges = [e.scaled(factor, Vector(0, 0, 0)) for e in edges]
 
     notes = []
@@ -761,7 +743,7 @@ class ImportDXFCommand:
 
     def GetResources(self):
         return {
-            'Pixmap':   '',
+            'Pixmap':   os.path.join(os.path.dirname(__file__), '..', '..', 'resources', 'icons', 'import.svg'),
             'MenuText': 'Importa DXF',
             'ToolTip':  'Importa DXF — singolo, selezione multipla o directory intera'
         }
@@ -1110,7 +1092,7 @@ class AddPartCommand:
 
     def GetResources(self):
         return {
-            'Pixmap':   '',
+            'Pixmap':   os.path.join(os.path.dirname(__file__), '..', '..', 'resources', 'icons', 'part_add.svg'),
             'MenuText': 'Aggiungi Parte',
             'ToolTip':  'Crea una parte geometrica per il nesting'
         }
@@ -1187,7 +1169,7 @@ class EditPartCommand:
 class DeletePartCommand:
     def GetResources(self):
         return {
-            'Pixmap':   '',
+            'Pixmap':   os.path.join(os.path.dirname(__file__), '..', '..', 'resources', 'icons', 'part_delete.svg'),
             'MenuText': 'Elimina Parte',
             'ToolTip':  'Rimuovi una parte dal documento'
         }

@@ -296,6 +296,65 @@ class AddonTest(unittest.TestCase):
         panel._mag_conferma_taglio()
         self.assertEqual((stock(), state()), (0, (10, 8, 2, 0, 2)))
 
+    def test_micro_joints_keep_open_lines(self):
+        from AdvancedNesting.Core import MicroJoint as J
+        face = Part.Face(Part.makePolygon([V(0, 0, 0), V(100, 0, 0), V(100, 50, 0),
+                                           V(0, 50, 0), V(0, 0, 0)]))
+        line = Part.makeLine(V(20, 25, 0), V(80, 25, 0))
+        cut = J.applica(Part.makeCompound([face, line]), dict(J.DEFAULT, per_type={}))
+        self.assertTrue(any(abs(e.Length - 60) < 1e-6 for e in cut.Edges))
+
+    def test_new_copies_never_reread_the_dxf(self):
+        from AdvancedNesting.UI.Panels import _apply_quantity
+        master = self.part("piastra", [(0, 0), (30, 0), (30, 10)])
+        master.SourceFile = self.dxf("altro")     # sul disco c'e' un'altra forma
+        master.addProperty("App::PropertyInteger", "DXFPiece", "Nesting", "")
+        master.DXFPiece = 2
+        _apply_quantity(self.doc, master, 3)
+        for part in self.parts():
+            self.assertAlmostEqual(part.Shape.BoundBox.XLength, 30, 6)
+            self.assertEqual(part.DXFPiece, 2)
+
+    def test_curves_are_accurate_in_metres(self):
+        import ezdxf
+        from AdvancedNesting.Commands.PartCommands import _import_dxf_direct
+        for kind in ("ellipse", "spline"):
+            drawing = ezdxf.new()
+            drawing.header["$INSUNITS"] = 6
+            space = drawing.modelspace()
+            if kind == "ellipse":
+                space.add_ellipse((0, 0), major_axis=(0.05, 0), ratio=1)
+            else:
+                spline = space.add_spline()
+                spline.apply_construction_tool(
+                    ezdxf.math.rational_bspline_from_arc(radius=0.05))
+            path = os.path.join(TMP, kind + ".dxf")
+            drawing.saveas(path)
+            shape, info = _import_dxf_direct(path)
+            self.assertIsNotNone(shape, info)
+            centre = shape.BoundBox.Center      # l'import puo' spostare la forma
+            worst = max(abs(50 - ((e.Vertexes[0].Point + e.Vertexes[-1].Point) * 0.5
+                                  - centre).Length) for e in shape.Edges)
+            self.assertLess(worst, 0.15, kind)
+
+    def test_gap_check_uses_exact_layer_names(self):
+        import ezdxf
+        from AdvancedNesting.Commands import DXFCloseGaps as G
+        drawing = ezdxf.new()
+        for a, b in (((0, 0), (10, 0)), ((10.5, 0), (20, 0))):
+            drawing.modelspace().add_line(a, b, dxfattribs={"layer": "cut_info"})
+        openings = G._trova_aperture(drawing.modelspace(), 0.01, {"info"})[0]
+        self.assertEqual(len(openings), 1)
+
+    def test_toolbar_commands_have_icons(self):
+        from PySide import QtGui
+        for bar in ("Setup", "Gestione", "Algoritmi", "Esporta"):
+            found = Gui.activeWorkbench().getToolbarItems()["Nesting - " + bar]
+            for name in found:
+                path = Gui.Command.get(name).getInfo()["pixmap"]
+                self.assertTrue(os.path.isfile(path), name)
+                self.assertFalse(QtGui.QIcon(path).pixmap(32, 32).isNull(), name)
+
     def test_add_to_nest_keeps_custom_gap(self):
         from AdvancedNesting.Commands.SheetCommands import _create_or_update_sheet
         square = [(0, 0), (100, 0), (100, 100), (0, 100)]
@@ -315,6 +374,8 @@ class AddonTest(unittest.TestCase):
         distance = new.Shape.distToShape(other.Shape)[0]
         out("DISTANZA %.2f" % distance)
         self.assertGreaterEqual(distance, 39.9)
+        self.doc.undo()                 # un solo Annulla toglie l'aggiunta
+        self.assertFalse(getattr(new, "NestSheetName", ""))
 
     def test_new_names_svg_folder_and_stock_refresh(self):
         from AdvancedNesting.Commands import ExportCommands as E, MicroJointDialog as J

@@ -1136,7 +1136,7 @@ class ExportDXFDialog(QDialog):
 class ExportDXFCommand:
     def GetResources(self):
         return {
-            'Pixmap':   '',
+            'Pixmap':   os.path.join(os.path.dirname(__file__), '..', '..', 'resources', 'icons', 'export_dxf.svg'),
             'MenuText': 'Salva copia DXF',
             'ToolTip':  'Salva i fogli in DXF senza confermare il taglio: magazzino e pezzi non cambiano',
             'Accel':    'Ctrl+Shift+E',
@@ -1333,7 +1333,7 @@ class ExportDXFCommand:
 
 class ExportSVGCommand:
     def GetResources(self):
-        return {'Pixmap': '', 'MenuText': 'Salva copia SVG',
+        return {'Pixmap': os.path.join(os.path.dirname(__file__), '..', '..', 'resources', 'icons', 'export_svg.svg'), 'MenuText': 'Salva copia SVG',
                 'ToolTip': 'Salva i fogli in SVG senza confermare il taglio: magazzino e pezzi non cambiano'}
     def IsActive(self):
         return FreeCAD.ActiveDocument is not None
@@ -1369,7 +1369,7 @@ class ExportSVGCommand:
 
 class ExportReportCommand:
     def GetResources(self):
-        return {'Pixmap': '', 'MenuText': 'Genera Report HTML', 'ToolTip': "Report HTML con statistiche"}
+        return {'Pixmap': os.path.join(os.path.dirname(__file__), '..', '..', 'resources', 'icons', 'report.svg'), 'MenuText': 'Genera Report HTML', 'ToolTip': "Report HTML con statistiche"}
     def IsActive(self):
         return FreeCAD.ActiveDocument is not None
     def Activated(self):

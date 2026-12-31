@@ -1,6 +1,6 @@
 # AdvancedNestingWorkbench — librerie / libraries
 
-Tested on FreeCAD 26.3.0 RC2, Python 3.12, Snap (x86_64).
+Tested on the FreeCAD 1.1.4 and 26.3 AppImages (Linux x86_64).
 
 ## Come vengono fornite le dipendenze / How dependencies are provided
 
@@ -15,9 +15,9 @@ user installs them manually (see `README.md`).
 
 | Pacchetto | Uso | Se manca |
 |---|---|---|
-| ezdxf | import/export DXF diretto, chiusura contorni | si usano importDXF di FreeCAD e il writer OCC |
-| numpy | rasterizzazione e controlli di griglia vettorizzati | nesting piu' lento (cicli Python) |
-| shapely | geometria dei contorni reali | alcune funzioni ripiegano sui bounding box |
+| ezdxf | import/export DXF diretto, chiusura contorni | obbligatorio: import ed export DXF non funzionano |
+| numpy | rasterizzazione e controlli di griglia vettorizzati | obbligatorio: export DXF/SVG non funziona |
+| shapely | geometria dei contorni reali | obbligatorio: export DXF/SVG non funziona |
 | pyclipper (opzionale) | NFP del metodo DeepNest | il metodo DeepNest ripiega su Bottom-Left Fill |
 
 Al caricamento il workbench scrive nella Report view le versioni trovate e cosa manca.

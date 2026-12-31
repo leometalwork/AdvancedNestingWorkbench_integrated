@@ -128,7 +128,7 @@ def _get_preview_pixmap(obj, size=64):
         painter.setPen(pen)
         painter.setBrush(QBrush(color))
 
-        # Raccoglie i wire da disegnare — usa Edges diretti se non ci sono Wires
+        # Raccoglie i wire da disegnare - usa Edges diretti se non ci sono Wires
         wires = list(shape.Wires) if shape.Wires else []
         edges_to_draw = list(shape.Edges) if not wires else []
 
@@ -138,7 +138,7 @@ def _get_preview_pixmap(obj, size=64):
             return QPointF(sx, sy)
 
         def _edge_points(edge, max_pts=12):
-            """Campiona i punti di un edge — gestisce cerchi chiusi e archi."""
+            """Campiona i punti di un edge - gestisce cerchi chiusi e archi."""
             try:
                 cname = type(edge.Curve).__name__ if hasattr(edge, 'Curve') else ''
                 if cname in ('Line', 'LineSegment'):
@@ -303,33 +303,13 @@ def _apply_quantity(doc, master, new_qty):
         except Exception: pass
         have += 1
     if new_qty > have:
-        src = str(getattr(master, 'SourceFile', '') or '')
-        has_dxf = bool(src and os.path.isfile(src) and src.lower().endswith('.dxf'))
         try: color = master.ViewObject.ShapeColor
         except Exception: color = (0.4, 0.6, 0.9, 1.0)
 
-        # Pre-load the DXF shape once using the direct ezdxf path (fast, non-blocking)
-        # so we don't re-parse the file for every copy.
-        cached_dxf_shape = None
-        if has_dxf:
-            try:
-                from AdvancedNesting.Commands.PartCommands import _import_dxf_direct
-            except ImportError:
-                try:
-                    from AdvancedNesting.Commands.PartCommands import _import_dxf_direct
-                except ImportError:
-                    _import_dxf_direct = None
-            if _import_dxf_direct is not None:
-                compound, info = _import_dxf_direct(src, getattr(master, 'DXFPiece', 0))
-                if compound is not None:
-                    cached_dxf_shape = compound
-                else:
-                    FreeCAD.Console.PrintWarning(
-                        f"[qty] Import diretto fallito ({info}), uso copia shape\n"
-                    )
-            # If direct import failed, fall back to copying master shape
-            if cached_dxf_shape is None:
-                has_dxf = False  # force shape copy path below
+        # La forma è quella già nel documento: rileggere il DXF può dare
+        # un altro contorno, o una versione cambiata del file.
+        base_shape = master.Shape.copy()
+        base_shape.Placement = FreeCAD.Placement()
 
         for _ in range(new_qty - have):
             existing = {o.Label for o in doc.Objects}
@@ -337,17 +317,12 @@ def _apply_quantity(doc, master, new_qty):
             while f"{base}_{idx}" in existing: idx += 1
             new_label = f"{base}_{idx}"
             try:
-                if has_dxf and cached_dxf_shape is not None:
-                    import Part
-                    # Each copy gets its own independent shape (copy)
-                    shape = cached_dxf_shape.copy()
-                else:
-                    shape = master.Shape.copy()
+                shape = base_shape.copy()
                 new_obj = doc.addObject("Part::Feature", new_label)
                 new_obj.Shape = shape
                 new_obj.Label = new_label
                 share_identity(master, new_obj)
-                for prop in ["PartType", "Rotatable", "CostPerUnit", "SourceFile"]:
+                for prop in ["PartType", "Rotatable", "CostPerUnit", "SourceFile", "DXFPiece"]:
                     try:
                         if not hasattr(new_obj, prop):
                             ptype = str(master.getTypeIdOfProperty(prop))
@@ -544,7 +519,7 @@ class NestingPanel(QWidget):
 
         sl.addWidget(QLabel("Orientamento foglio:"), 1, 0)
         self.sheet_orient = QComboBox()
-        self.sheet_orient.addItems(["Landscape — orizzontale", "Portrait — verticale", "Automatico — come il foglio"])
+        self.sheet_orient.addItems(["Landscape - orizzontale", "Portrait - verticale", "Automatico - come il foglio"])
         # Landscape/Portrait descrive SOLO il foglio fisico (X/Y).
         # La direzione del nesting resta separata in self.scan_dir.
         self.sheet_orient.setCurrentIndex(2)
@@ -562,7 +537,7 @@ class NestingPanel(QWidget):
         sl.addWidget(QLabel("Spessore (mm):"), 3, 0)
         self.sthick = QDoubleSpinBox(); self.sthick.setRange(0, 100)
         self.sthick.setDecimals(1); self.sthick.setValue(0.0)
-        self.sthick.setToolTip("Spessore lamiera — usato dal Magazzino")
+        self.sthick.setToolTip("Spessore lamiera - usato dal Magazzino")
         self.sthick.setFixedWidth(72)
         sl.addWidget(self.sthick, 3, 1)
 
@@ -628,7 +603,7 @@ class NestingPanel(QWidget):
         self.algo = QComboBox()
         self.algo.addItems(["Bottom to Left", "DeepNest veloce (NFP + genetico)",
                             "DeepNest intensivo (archi in fila)",
-                            "Unificato — sagoma reale (nuovo)"])
+                            "Unificato - sagoma reale (nuovo)"])
         self.algo.setCurrentIndex(0)
         self.algo.setToolTip(
             "Bottom to Left: BLF classico veloce, su bounding box.\n"
@@ -697,7 +672,7 @@ class NestingPanel(QWidget):
         self.chk_custom_rot_step.toggled.connect(self.spin_rot_step.setEnabled)
         # Il passo personalizzato sostituisce il set fisso: se attivo, la
         # checkbox 45°/135° diventa ridondante (il passo la comprende già
-        # se <= 45°) — la disabilitiamo solo visivamente per chiarezza,
+        # se <= 45°) - la disabilitiamo solo visivamente per chiarezza,
         # senza toccarne lo stato salvato.
         self.chk_custom_rot_step.toggled.connect(
             lambda on: self.chk_diag_rot.setEnabled(not on))
@@ -935,7 +910,7 @@ class NestingPanel(QWidget):
             algo_txt = self.algo.currentText()
             scan_txt = "verticale" if self.scan_dir.currentIndex() == 1 else "orizzontale"
             self.lbl_params_summary.setText(
-                f"Foglio {self.sw.value():.0f}×{self.sh.value():.0f} mm ({self.sheet_orient.currentText().split(" —")[0]}) — "
+                f"Foglio {self.sw.value():.0f}×{self.sh.value():.0f} mm ({self.sheet_orient.currentText().split(' -')[0]}) - "
                 f"{self.smat.currentText()} {self.sthick.value():.1f} mm  |  "
                 f"Bordo {self.spin_border.value():.1f}  Gap {self.spin_gap.value():.1f}  |  "
                 f"{algo_txt} ({scan_txt})"
@@ -958,7 +933,7 @@ class NestingPanel(QWidget):
     def keyPressEvent(self, event):
         # Invio sul pannello (quando il tab "Impostazioni-Nest" è quello attivo e
         # nessun altro widget ha già consumato l'evento) apre il popup a
-        # step, come richiesto — invece di dover navigare i controlli
+        # step, come richiesto - invece di dover navigare i controlli
         # inline uno per uno.
         try:
             if (event.key() in (Qt.Key_Return, Qt.Key_Enter) and
@@ -1405,22 +1380,22 @@ class NestingPanel(QWidget):
             return l
 
         g_lay.addWidget(_lbl("Foglio:"),     0, 0)
-        self.mag_lbl_foglio = _lbl("—")
+        self.mag_lbl_foglio = _lbl("-")
         g_lay.addWidget(self.mag_lbl_foglio, 0, 1, 1, 3)
 
         g_lay.addWidget(_lbl("Stock:"),      1, 0)
-        self.mag_lbl_stock_tipo = _lbl("—")
+        self.mag_lbl_stock_tipo = _lbl("-")
         g_lay.addWidget(self.mag_lbl_stock_tipo, 1, 1, 1, 3)
 
         g_lay.addWidget(_lbl("Pezzi:"),      2, 0)
-        self.mag_lbl_pezzi_tot = _lbl("—", bold=True)
+        self.mag_lbl_pezzi_tot = _lbl("-", bold=True)
         g_lay.addWidget(self.mag_lbl_pezzi_tot, 2, 1)
         g_lay.addWidget(_lbl("Nec.:"),       2, 2)
-        self.mag_lbl_fogli_nec = _lbl("—", bold=True)
+        self.mag_lbl_fogli_nec = _lbl("-", bold=True)
         g_lay.addWidget(self.mag_lbl_fogli_nec, 2, 3)
 
         g_lay.addWidget(_lbl("In mag.:"),    3, 0)
-        self.mag_lbl_fogli_stock = _lbl("—", bold=True)
+        self.mag_lbl_fogli_stock = _lbl("-", bold=True)
         g_lay.addWidget(self.mag_lbl_fogli_stock, 3, 1)
 
         lay.addWidget(g_analisi)
@@ -1592,7 +1567,7 @@ class NestingPanel(QWidget):
         # Preset dimensioni standard
         fl.addWidget(QLabel("Preset dim.:"), 3, 0)
         cmb_dim = QComboBox()
-        cmb_dim.addItem("— Personalizzato —")
+        cmb_dim.addItem("- Personalizzato -")
         for lw, lh in DIMENSIONI_STANDARD:
             cmb_dim.addItem(f"{lw} × {lh}")
         def _apply_preset(idx):
@@ -1674,7 +1649,7 @@ class NestingPanel(QWidget):
                     contorno, fori, w, h = contorno_da_dxf(path)
                     forma.update(contorno=contorno, fori=fori)
                     spin_l.setValue(w); spin_h.setValue(h)
-                    btn_dxf.setText(f"{os.path.basename(path)}  —  {w:.0f}×{h:.0f}, fori: {len(fori)}")
+                    btn_dxf.setText(f"{os.path.basename(path)}  -  {w:.0f}×{h:.0f}, fori: {len(fori)}")
                 except Exception as e:
                     QMessageBox.warning(dlg, "DXF", str(e))
             btn_dxf.clicked.connect(_scegli_dxf)
@@ -1820,7 +1795,7 @@ class NestingPanel(QWidget):
             self._lista_attesa = [o.Label for n, p in pezzi_per_foglio.items()
                                   if n not in coperti for o in p]
 
-            self.mag_lbl_foglio.setText(conta(fogli) or "—")
+            self.mag_lbl_foglio.setText(conta(fogli) or "-")
             self.mag_lbl_fogli_nec.setText(str(fogli_nec))
             self.mag_lbl_pezzi_tot.setText(str(totale))
             self.mag_lbl_stock_tipo.setText(", ".join(
@@ -2001,13 +1976,13 @@ class NestingPanel(QWidget):
         self.mag_banner.show()
         if voce:
             tipo_str = "🟦 Lamiera" if voce["tipo"] == "lamiera" else "🟨 Sfridio"
-            self.mag_lbl_stock_tipo.setText(f"{tipo_str}  —  {voce['materiale']}  sp.{voce['spessore']:.1f}mm")
+            self.mag_lbl_stock_tipo.setText(f"{tipo_str}  -  {voce['materiale']}  sp.{voce['spessore']:.1f}mm")
             self.mag_lbl_fogli_stock.setText(str(voce["quantita"]))
             self._last_nesting_voce_id = voce["id"]
             self.mag_banner.setText(
                 f"✅  Corrispondenza trovata!\n"
                 f"{voce['materiale']}  {voce['larghezza']:.0f}×{voce['altezza']:.0f}  "
-                f"sp.{voce['spessore']:.1f}mm  —  Qtà: {voce['quantita']}"
+                f"sp.{voce['spessore']:.1f}mm  -  Qtà: {voce['quantita']}"
             )
             self.mag_banner.setStyleSheet(
                 "QLabel { background:#d1e7dd; color:#0f5132; border-radius:6px; padding:6px; font-weight:bold; }"
@@ -2131,6 +2106,7 @@ class NestingPanel(QWidget):
     def _exec_incremental_nest(self):
         """Ricostruisce SOLO la mappa di occupazione esistente e inserisce un pezzo."""
         dlg = None
+        opened, ok = Undo.begin("Aggiungi al Nest"), False
         try:
             from AdvancedNesting.Commands.NestingEngine import NestingEngine
             from FreeCAD import Placement, Vector, Rotation
@@ -2228,6 +2204,7 @@ class NestingPanel(QWidget):
             self._show_report_view()
             engine.pack_bottom_left()
             doc.recompute()
+            ok = True
             self.bar.setValue(100)
             FreeCAD.Console.PrintMessage(
                 f"[INCREMENTAL NEST] ✔ {new_part.Label} aggiunto al Nest\n"
@@ -2244,6 +2221,8 @@ class NestingPanel(QWidget):
             FreeCAD.Console.PrintError(f"[Incremental Nest] {e}\n")
             QMessageBox.warning(self, "Aggiungi al Nest", str(e))
         finally:
+            if opened:
+                Undo.end(ok)      # errore o interruzione: tutto come prima
             elapsed = self._stop_nest_timer()
             try:
                 FreeCAD.Console.PrintMessage(
@@ -2397,7 +2376,7 @@ class NestingPanel(QWidget):
                     auto_sheet = _create_or_update_sheet(doc, STD_WIDTH, STD_HEIGHT)
                     doc.recompute()
                     FreeCAD.Console.PrintMessage(
-                        f"  [Foglio] Nessun foglio presente — creato automaticamente "
+                        f"  [Foglio] Nessun foglio presente - creato automaticamente "
                         f"{STD_WIDTH:.0f}x{STD_HEIGHT:.0f} mm ({auto_sheet.Label})\n"
                     )
                     sheets = [o for o in doc.Objects if hasattr(o, 'SheetType')]
@@ -2489,7 +2468,7 @@ class NestingPanel(QWidget):
             if idx == 3:
                 engine.pack_unified()
             elif idx in (1, 2):
-                # DeepNest — NFP via somma di Minkowski (pyclipper) + GA.
+                # DeepNest - NFP via somma di Minkowski (pyclipper) + GA.
                 # Ripiega su Bottom-Left Fill da solo se pyclipper manca
                 # (vedi pack_deepnest()).
                 engine.pack_deepnest()
@@ -2511,7 +2490,7 @@ class NestingPanel(QWidget):
             try:
                 stats = engine.statistics if engine else {}
                 # FIX Bug 1: non sovrascrivere parts_placed con il totale
-                # quando il motore e' CavitaV2 (engine=None) — le statistiche
+                # quando il motore e' CavitaV2 (engine=None) - le statistiche
                 # vere non sono disponibili, usiamo il conteggio reale ma
                 # senza gonfiare parts_placed con i pezzi non piazzati.
                 if not engine:
@@ -2610,7 +2589,7 @@ class NestingDock:
         except: pass
 
 class ShowPanelCommand:
-    def GetResources(self): return {'MenuText': 'Apri Pannello Nesting'}
+    def GetResources(self): return {'Pixmap': os.path.join(os.path.dirname(__file__), '..', '..', 'resources', 'icons', 'panel.svg'), 'MenuText': 'Apri Pannello Nesting'}
     def Activated(self): NestingDock.show()
     def IsActive(self): return True
 

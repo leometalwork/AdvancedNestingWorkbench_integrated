@@ -80,7 +80,7 @@ class CreateSheetCommand:
 
     def GetResources(self):
         return {
-            'Pixmap':   '',
+            'Pixmap':   os.path.join(os.path.dirname(__file__), '..', '..', 'resources', 'icons', 'sheet.svg'),
             'MenuText': 'Crea Foglio',
             'ToolTip':  'Crea il foglio di taglio 2D'
         }
@@ -390,7 +390,7 @@ class GridConfigCommand:
 
     def GetResources(self):
         return {
-            'Pixmap':   '',
+            'Pixmap':   os.path.join(os.path.dirname(__file__), '..', '..', 'resources', 'icons', 'grid.svg'),
             'MenuText': 'Configura Griglia Fogli',
             'ToolTip':  (
                 'Imposta quante colonne usare nella griglia e il gap tra i fogli.\n'

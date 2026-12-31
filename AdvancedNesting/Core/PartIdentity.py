@@ -23,7 +23,7 @@ def part_key(obj):
         text = "%s|%.1f|%.1f" % (source, obj.Shape.Area, obj.Shape.Length)
         if getattr(obj, "DXFPiece", 0):
             text += "|%d" % obj.DXFPiece
-        key = "file:" + hashlib.sha1(text.encode("utf-8")).hexdigest()
+        key = "file:" + hashlib.sha1(text.encode("utf-8"), usedforsecurity=False).hexdigest()
         _prop(obj, "App::PropertyString", "PartID", key)
     elif not key:
         key = uuid.uuid4().hex

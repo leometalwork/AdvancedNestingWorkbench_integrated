@@ -174,4 +174,7 @@ def applica(shape, cfg, nome=""):
             grande = max(w.BoundBox.XLength, w.BoundBox.YLength) >= cfg["hole_min"]
             n = cfg["n_hole"] if (cfg["holes"] and grande and proprio != 0) else 0
         edges += _taglia(w, int(n), gap)
+    if shape.Faces:     # linee aperte (asole, incisioni): vanno esportate intere
+        usati = [e for f in shape.Faces for e in f.Edges]
+        edges += [e for e in shape.Edges if not any(e.isSame(u) for u in usati)]
     return Part.makeCompound(edges)
