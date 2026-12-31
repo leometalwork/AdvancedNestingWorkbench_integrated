@@ -805,6 +805,60 @@ def _nome_libero(folder, prefix, label, estensioni=(".dxf", ".svg")):
     return name
 
 
+def _linee_interne(objs, sheet_name):
+    """Linee aperte che non fanno parte di nessun contorno (pieghe, incisioni)."""
+    import Part
+    out = []
+    for o in objs:
+        if o.Name == sheet_name:
+            continue
+        del_faccia = [e for f in o.Shape.Faces for e in f.Edges]
+        libere = [e for e in o.Shape.Edges if not any(e.isSame(x) for x in del_faccia)]
+        for catena in Part.sortEdges(libere):
+            if not Part.Wire(catena).isClosed():     # i contorni chiusi si tagliano
+                out.extend(catena)
+    return out
+
+
+def _segna_marcature(doc, sheet, fpath, opts):
+    """Sposta sul layer MARCATURA (rosso) le linee interne di un DXF gia' scritto."""
+    import ezdxf
+    import Part
+    objs, x0, y0 = _objects_for_sheet(
+        doc, sheet, include_sheet_border=False,
+        include_copies=opts.get('include_copies', True))
+    linee = _linee_interne(objs, sheet.Name)
+    if not linee:
+        return 0
+    marcature = Part.makeCompound(linee)
+    dxf = ezdxf.readfile(fpath)
+    if 'MARCATURA' not in dxf.layers:
+        dxf.layers.add('MARCATURA', color=1)
+    n = 0
+    for e in dxf.modelspace():
+        kind = e.dxftype()
+        if kind == 'LINE':
+            p = (e.dxf.start + e.dxf.end) / 2
+        elif kind == 'ARC':
+            a = e.dxf.start_angle
+            meta = a + ((e.dxf.end_angle - a) % 360) / 2
+            p = next(iter(e.vertices([meta])))
+        elif kind == 'LWPOLYLINE':
+            punti = list(e.get_points('xy'))
+            p = punti[len(punti) // 2]
+        else:
+            continue
+        punto = Part.Vertex(FreeCAD.Vector(p[0] + x0, p[1] + y0, marcature.BoundBox.ZMin))
+        if marcature.distToShape(punto)[0] < 0.02:
+            e.dxf.layer = 'MARCATURA'
+            e.dxf.color = 256     # colore del layer
+            n += 1
+    if not n:
+        raise RuntimeError("linee di marcatura non riconosciute nel DXF")
+    dxf.saveas(fpath)
+    return n
+
+
 def _export_svg(doc, sheet, fpath, opts, joint=None):
     """SVG in millimetri, origine sul foglio. Un contorno illeggibile = errore."""
     from AdvancedNesting.Core.MicroJoint import applica
@@ -817,6 +871,12 @@ def _export_svg(doc, sheet, fpath, opts, joint=None):
 
         def xy(p):
             return f"{p.x - x0:.4f},{h - (p.y - y0):.4f}"     # in SVG la Y va in giu'
+
+        marcature = None
+        if opts.get('marks'):
+            import Part
+            linee = _linee_interne(objs, sheet.Name)
+            marcature = Part.makeCompound(linee) if linee else None
 
         for o in objs:
             border = o.Name == sheet.Name
@@ -832,13 +892,18 @@ def _export_svg(doc, sheet, fpath, opts, joint=None):
             color = "#00a000" if border else "#000000"
             for e in shape.Edges:
                 kind = type(e.Curve).__name__
+                stroke = color
+                if marcature and not border:
+                    meta = e.valueAt((e.FirstParameter + e.LastParameter) / 2)
+                    if marcature.distToShape(Part.Vertex(meta))[0] < 0.02:
+                        stroke = "#ff0000"
                 if kind == 'Circle' and e.isClosed():
                     cx, cy = xy(e.Curve.Center).split(",")
-                    out.append(f'<circle cx="{cx}" cy="{cy}" r="{e.Curve.Radius:.4f}" stroke="{color}"/>')
+                    out.append(f'<circle cx="{cx}" cy="{cy}" r="{e.Curve.Radius:.4f}" stroke="{stroke}"/>')
                     continue
                 pts = ([v.Point for v in (e.Vertexes[0], e.Vertexes[-1])] if kind == 'Line'
                        else e.discretize(Deflection=0.01))
-                out.append(f'<path d="M {" L ".join(xy(p) for p in pts)}" stroke="{color}"/>')
+                out.append(f'<path d="M {" L ".join(xy(p) for p in pts)}" stroke="{stroke}"/>')
         if not pezzi:
             return False, "Nessun pezzo trovato sul foglio", senza
         with open(fpath, "w", encoding="utf-8") as f:
@@ -955,6 +1020,12 @@ class ExportDXFDialog(QDialog):
         self.chk_postprocess.setChecked(True)
         self.chk_postprocess.setToolTip("Converte le SPLINE degeneri in LINE")
 
+        self.chk_marks = QCheckBox("Linee interne su layer MARCATURA (marcare, non tagliare)")
+        self.chk_marks.setToolTip(
+            "Le linee aperte dentro i pezzi vanno sul layer MARCATURA, in rosso.\n"
+            "I cerchi e gli altri contorni chiusi restano tagli.")
+
+        go.addWidget(self.chk_marks)
         go.addWidget(self.chk_border)
         go.addWidget(self.chk_copies)
         go.addWidget(self.chk_cavities)
@@ -1123,6 +1194,7 @@ class ExportDXFDialog(QDialog):
             'export_cavities': self.chk_cavities.isChecked(),
             'use_ezdxf':       self.chk_ezdxf.isChecked(),
             'postprocess':     self.chk_postprocess.isChecked(),
+            'marks':           self.chk_marks.isChecked(),
         }
         self.result_list = [
             (s, os.path.join(folder, f"{self._file_name(s.Label)}.{formato}"), opts)
@@ -1306,6 +1378,13 @@ class ExportDXFCommand:
                         ok = False
                         info = str(e_pp)
                 # -----------------------------------
+
+            if ok and not svg and opts.get('marks'):
+                try:
+                    n = _segna_marcature(doc, sheet, fpath, opts)
+                    FreeCAD.Console.PrintMessage(f"  [Marcatura] {n} linee sul layer MARCATURA\n")
+                except Exception as exc:
+                    ok, info = False, f"marcatura non applicata: {exc}"
 
             if ok and per_taglio:
                 ok = os.path.isfile(fpath) and os.path.getsize(fpath) > 0

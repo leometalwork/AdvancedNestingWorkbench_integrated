@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.4 - 2026-12-31
+
+- New export option (off by default): open lines inside parts go to the MARCATURA layer (red in SVG). Closed contours are still cut.
+
 ## 1.2.3 - 2026-12-30
 
 - The main panel loads again on Python 3.11 (FreeCAD 1.1.x).
